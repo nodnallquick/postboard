@@ -16,7 +16,7 @@ With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python bu
 
 ## Running from source
 
-A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Untapped or MTGDecks requests are made.
+A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Arena log or player information is sent to MTGDecks.
 
 ## Run
 
@@ -27,9 +27,13 @@ A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. 
 
 ## Archetypes and plans
 
-Put one user-authorized averaged Arena text list per archetype in References/YYYY-MM-DD_YYYY-MM-DD inside the data directory. Use 14 inclusive UTC dates ending on the match's start date. Example folder 2026-12-16_2026-12-29. File name is the archetype. Use Deck, quantity/name lines and optional Sideboard. At least two averages are needed. Sync files manually by end date or let today's folder load at startup and daily rollover. This release does not download external data.
+PostBoard uses [MTGDecks Standard](https://mtgdecks.net/Standard) **Last month** averages by default. The first update takes a few minutes. Open Matchups to see progress or update manually. PostBoard requests up to 24 leading archetypes, skips Rogue, and caches results locally for a week. Failed updates keep the previous cache. Sideboard evidence includes cards appearing in at least 10% of lists.
 
-The first assigned labels and evidence are saved per seat. Sync never rewrites them. Pending matches can be assigned individually using a matching dated snapshot or corrected manually. Unknown and Ambiguous are abstentions. First-game evidence ignores sideboard-only cards. Full reads count sideboard-only hits at quarter weight. Observed cards may include generated cards. The matrix and guide use the saved full-match read, so they can include information learned later. Each guide groups exact swaps vs game one within a single build and matchup. It ranks plans by (wins + 2)/(games + 4) and suggests only plans seen in at least three unique matches. This is descriptive, not proof of causality. Pending and ambiguous groups do not generate recommendations.
+A successful sync reviews pending matches, including older ones, against current data. This is an estimate, not a historical metagame reconstruction. Review shows the reference date. Use Standard games for reliable results. Known non-Standard event names are skipped for online averages, but generic queue names can’t reliably identify format.
+
+Optional fallback when monthly data is unavailable: put one user-authorized averaged Arena text list per archetype in References/YYYY-MM-DD_YYYY-MM-DD inside the data directory. Use 14 inclusive UTC dates ending on the match's start date. Example folder 2026-12-16_2026-12-29. File name is the archetype. Use Deck, quantity/name lines and optional Sideboard. At least two averages are needed. Sync files manually by end date or let today's folder load at startup and daily rollover.
+
+The first assigned labels and evidence are saved per seat. Sync never rewrites them. Pending matches are checked in bulk on sync and can be corrected manually. Unknown and Ambiguous are abstentions. First-game evidence ignores sideboard-only cards. Full reads count sideboard-only hits at quarter weight. Observed cards may include generated cards. The matrix and guide use the saved full-match read, so they can include information learned later. Each guide groups exact swaps vs game one within a single build and matchup. It ranks plans by (wins + 2)/(games + 4) and suggests only plans seen in at least three unique matches. This is descriptive, not proof of causality. Pending and ambiguous groups do not generate recommendations.
 
 ## Sharing
 

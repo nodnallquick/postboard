@@ -519,7 +519,7 @@
       if (n === 1) html += historyTable(pool);
       if (n === 2)
         html +=
-          "<p>Opponent labels use the selected player’s saved read. Pending matches need a dated reference or manual correction.</p>" +
+          referencePanel() +
           table(
             [
               "Opponent",
@@ -665,18 +665,52 @@
         )
       );
     }
+    function metaStatus(m) {
+      return [m.day ? m.names.length + " archetypes · Updated " + m.day : "No averages saved yet", m.message].filter(Boolean).join(" · ");
+    }
+    function referencePanel() {
+      return `<article><h2>Standard · Last month</h2>
+        <p>Average decks from <a href="https://mtgdecks.net/Standard" target="_blank" rel="noreferrer">MTGDecks</a>. Updates weekly. Only public deck pages are requested.</p>
+        <p id="metaStatus" role="status">${E(metaStatus(state.meta))}</p>
+        <button id="updateMeta" onclick="refreshMeta()" ${state.meta.busy ? "disabled" : ""}>Update archetypes</button>
+        <p>Pending matches use the current averages, even for older games. Saved labels stay locked. Unknown means too few clues. Ambiguous means multiple decks fit.</p>
+        <details><summary>Included archetypes</summary><p id="metaNames">${join(state.meta.names)}</p></details>
+        </article>`;
+    }
+    async function refreshMeta() {
+      $("updateMeta").disabled = true;
+      try {
+        note(await api("refresh"));
+        await pollMeta();
+      } catch (error) {
+        if ($("updateMeta")) $("updateMeta").disabled = false;
+        throw error;
+      }
+    }
+    async function pollMeta() {
+      if (!$("metaStatus")) return;
+      const active = state.meta.busy;
+      const m = await api("meta");
+      state.meta = m;
+      if (!$("metaStatus")) return;
+      $("metaStatus").textContent = metaStatus(m);
+      $("metaNames").textContent = m.names.join(" · ");
+      $("updateMeta").disabled = m.busy;
+      if (active && !m.busy && tab === 2 && !dlg.open) await load();
+    }
+    setInterval(pollMeta, 4000);
     function settings() {
       return (
-        '<div class=split><article><h2>Arena watcher</h2><p>Checks completed matches every 30 seconds. Use one Arena account per installation.</p><label>Arena display name <input id=player value="' +
+        referencePanel() + '<div class=split><article><h2>Arena watcher</h2><p>Checks completed matches every 30 seconds. Use one Arena account per installation.</p><label>Arena display name <input id=player value="' +
         E(state.config.player) +
         '"></label><label>MTGA_Data folder<br><input id=folder style="width:100%" value="' +
         E(
           state.config.folder || state.detected ||
             "C:\\Program Files\\Wizards of the Coast\\MTGA\\MTGA_Data",
         ) +
-        '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button></article><article><h2>14-day averages</h2><p>Local files only. Place one Arena text list per archetype in <code>' +
+        '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button></article><article><h2>Optional local averages</h2><p>Used when the monthly reference is unavailable. Place one Arena text list per archetype in <code>' +
         E(state.home) +
-        '/References/YYYY-MM-DD_YYYY-MM-DD</code>, using inclusive UTC dates. Select the last date. New matches use their own dated snapshot. Sync never relabels a match.</p><input type=date id=day value="' +
+        '/References/YYYY-MM-DD_YYYY-MM-DD</code>, using inclusive UTC dates. Select the last date. Sync reviews pending matches without changing saved labels.</p><input type=date id=day value="' +
         new Date().toISOString().slice(0, 10) +
         '"> <button onclick="syncNow()">Sync files</button><p>Available end dates: ' +
         join(state.dates) +
@@ -764,7 +798,7 @@
         E(x.arch) +
         '</b><button onclick="changeLabel()">Correct</button>' +
         (x.arch === "Pending"
-          ? '<button onclick="changeLabel(true)">Assign from dated snapshot</button>'
+          ? '<button onclick="changeLabel(true)">Check saved averages</button>'
           : "") +
         "</div><details><summary>Deck, evidence & corrections</summary><p>" +
         list(x.main) +

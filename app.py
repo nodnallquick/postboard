@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import datetime, timezone, date
 from pathlib import Path
 import sqlite3, json, uuid
+import mtgdecks
 import http.server, os, threading, time, webbrowser, secrets, zlib, sys
 
 ROOT = Path(__file__).resolve().parent
@@ -114,10 +115,20 @@ def validate(x):
 
 def classify(c, x):
     day = x["date"][:10]
-    row = c.execute("select body from snapshots where day=?", (day,)).fetchone()
-    if not row:
-        return
-    idx = json.loads(row[0])
+    event = x["event"].casefold()
+    excluded = ("historic", "alchemy", "draft", "sealed", "brawl", "timeless",
+                "explorer", "pioneer", "modern", "limited")
+    cached = c.execute("select v from settings where k='standard'").fetchone()
+    if cached and not any(word in event for word in excluded):
+        data = json.loads(cached[0])
+        idx = data["decks"]
+        period = "MTGDecks · Standard · Last month · fetched " + data["day"]
+    else:
+        row = c.execute("select body from snapshots where day=?", (day,)).fetchone()
+        if not row:
+            return
+        idx = json.loads(row[0])
+        period = window(date.fromisoformat(day))
     games = x["games"]
     first = rank(games[0]["seen"], idx, True)
     full = rank(set(k for g in games for k in g["seen"]), idx, False)
@@ -125,7 +136,7 @@ def classify(c, x):
         arch=full[0],
         first=first[0],
         read=dict(
-            period=window(date.fromisoformat(day)),
+            period=period,
             at=datetime.now(timezone.utc).isoformat(),
             scores=full[1],
             opening=first[1],
@@ -222,6 +233,69 @@ def fetch(c, mid, seat):
     return unpack(r[0]), r[1], r[2]
 
 
+def backfill(c):
+    count = 0
+    pending = c.execute("""select mid,seat from views
+        where json_extract(summary,'$.arch')='Pending'""").fetchall()
+    for mid, seat in pending:
+        x, own, author = fetch(c, mid, seat)
+        if x.get("changes"):
+            continue
+        classify(c, x)
+        if x["arch"] != "Pending":
+            write(c, x, own, author)
+            count += 1
+    return count
+
+
+refresh_lock = threading.Lock()
+refresh_message = ""
+next_check = 0
+
+
+def progress(message):
+    global refresh_message
+    refresh_message = message
+
+
+def refresh_standard():
+    global next_check
+    try:
+        decks = mtgdecks.download(progress)
+        data = dict(day=datetime.now(timezone.utc).date().isoformat(),
+                    fetched=time.time(), decks=decks)
+        with conn() as c:
+            c.execute("insert or replace into settings values('standard',?)",
+                      (json.dumps(data),))
+            count = backfill(c)
+        progress(f"Pending match views reviewed: {count}.")
+        next_check = time.time() + 7 * 86400
+    except Exception as error:
+        progress(f"MTGDecks update failed ({error}). Saved data retained.")
+        next_check = time.time() + 3600
+    finally:
+        refresh_lock.release()
+
+
+def start_refresh(manual=False):
+    global next_check
+    if not manual and time.time() < next_check:
+        return
+    if not refresh_lock.acquire(blocking=False):
+        return
+    try:
+        if not manual:
+            next_check = get("standard", {}).get("fetched", 0) + 7 * 86400
+            if time.time() < next_check:
+                refresh_lock.release()
+                return
+        progress("Loading MTGDecks Standard averages…")
+        threading.Thread(target=refresh_standard, daemon=True).start()
+    except Exception:
+        refresh_lock.release()
+        raise
+
+
 def sync(day):
     end = date.fromisoformat(day)
     require(end <= datetime.now(timezone.utc).date() and end.isoformat() == day)
@@ -232,7 +306,8 @@ def sync(day):
         raise ValueError("Need 2+ average deck files in " + str(folder))
     with conn() as c:
         c.execute("insert or replace into snapshots values(?,?)", (day, json.dumps(d)))
-    return str(len(d)) + " averages loaded. Existing labels unchanged."
+        count = backfill(c)
+    return f"{len(d)} averages loaded. Reviewed {count} pending perspectives."
 
 
 def watch():
@@ -252,6 +327,10 @@ def watch():
                 except ValueError as e:
                     lastsync = str(e)
             cfg = get("config")
+            if time.time() >= next_check:
+                with conn() as c:
+                    if cfg or c.execute("select 1 from views limit 1").fetchone():
+                        start_refresh()
             if cfg:
                 folder = Path(cfg["folder"])
                 files = list((folder / "Logs").rglob("UTC_Log*.log"))
@@ -322,11 +401,19 @@ def api(path, q):
     if path == "stop":
         threading.Thread(target=server.shutdown, daemon=True).start()
         return "Tracker stopped"
-    if path == "state":
+    if path == "refresh":
+        start_refresh(True)
+        return "Updating Standard archetypes…"
+    if path == "meta" or path == "state":
+        data = get("standard", {})
+        meta = dict(day=data.get("day"), names=list(data.get("decks", {})),
+                    message=refresh_message, busy=refresh_lock.locked())
+        if path == "meta":
+            return meta
         with conn() as c:
             dates = [a for (a,) in c.execute("select day from snapshots")]
         return dict(
-            rows=listing(),
+            rows=listing(), meta=meta,
             config=get("config", {}),
             detected="" if get("config") else find_arena(),
             status=status,
@@ -385,7 +472,7 @@ def api(path, q):
             require(x["arch"] == "Pending" and not x.get("changes"))
             classify(c, x)
             if x["arch"] == "Pending":
-                raise ValueError("Sync averages ending on " + x["date"][:10] + " first")
+                raise ValueError("No eligible averages. Check Matchups or add a local reference for " + x["date"][:10])
         else:
             raise ValueError("Unknown operation")
         write(c, x, own, a)
