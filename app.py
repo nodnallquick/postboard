@@ -7,6 +7,7 @@ from pathlib import Path
 import hashlib, sqlite3, json, uuid
 import cards
 import mtgdecks
+import overlay
 import share
 import updates
 import startup
@@ -631,6 +632,11 @@ def watch():
         wake.clear()
 
 
+# Shared with the button over Arena, which reads it while it runs.
+button = overlay.DEFAULT | get("overlay", {})
+page_seen = False  # Whether a dashboard page has talked to this run.
+
+
 def find_arena():
     for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         if not os.getenv(variable):
@@ -691,6 +697,7 @@ def api(path, q):
             status=status,
             update=updates.state(),
             startup=startup.state(),
+            overlay=dict(supported=overlay.SUPPORTED, on=button["on"]),
             share=share_view(),
             home=str(HOME),
             dates=dates,
@@ -719,6 +726,11 @@ def api(path, q):
             startup.disable()
         put("startup", q["on"])
         return startup.state()
+    if path == "overlay":
+        require(type(q["on"]) == bool)
+        button["on"] = q["on"]
+        put("overlay", button)
+        return dict(supported=overlay.SUPPORTED, on=button["on"])
     if path == "archetype":
         author, deck = label(q["author"]), label(q["deck"])
         chosen = get("archetypes", {})
@@ -838,6 +850,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             or self.headers.get("X-Lantern") != TOKEN
         ):
             return self.send_error(403)
+        global page_seen
+        page_seen = True
         try:
             n = int(self.headers["Content-Length"])
             require(0 < n < 100_000_000)
@@ -878,4 +892,8 @@ if __name__ == "__main__":
     threading.Thread(target=share_watch, daemon=True).start()
     if not silent:
         webbrowser.open(url)
+    arena_button = overlay.start(url, button, lambda x: put("overlay", x), lambda: page_seen,
+                                 lambda: get("config", {}).get("folder"))
     server.serve_forever()
+    if arena_button:
+        arena_button.stop()

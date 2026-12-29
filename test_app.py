@@ -680,5 +680,88 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse({"_PYI_ARCHIVE_FILE", "_MEIPASS2"} & set(env))
 
 
+class OverlayTests(unittest.TestCase):
+    def test_pictures_cover_every_scale_side_and_state(self):
+        o = app.overlay
+        rows = o.pictures((app.ROOT / "overlay.png").read_bytes())
+        for scale in o.SCALES:
+            for side in ("left", "right"):
+                for state in o.STATES:
+                    data, wide, high = o.pixels(rows, scale, side, state)
+                    self.assertEqual(len(data), wide * high * 4)
+                    middle = (high // 2 * wide + wide // 2) * 4
+                    self.assertEqual(data[middle + 3], 255)
+        x, y, wide, high = o.spot(o.SCALES[-1], "right", o.STATES[-1])
+        self.assertEqual((len(rows), len(rows[0])), (y + high, (x + wide) * 4))
+
+    def test_the_button_knows_when_a_match_is_being_played(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = Path(folder) / "Logs" / "Logs"
+            logs.mkdir(parents=True)
+            matches = app.overlay.Matches(lambda: folder)
+            first = logs / "UTC_Log - 1.log"
+
+            def after(text, path=first):
+                with open(path, "ab") as f:
+                    f.write(text)
+                matches.check()
+                return matches.playing
+
+            start = b"[UnityCrossThreadLogger]Connecting to matchId x\n"
+            end = b'[UnityCrossThreadLogger]Client.SceneChange {"fromSceneName":"None","toSceneName":"Home"}\n'
+            self.assertFalse(after(b"menus\n"))
+            self.assertTrue(after(start))
+            self.assertTrue(after(b"a game ends, sideboarding\n" * 10))
+            self.assertTrue(after(b'"stateType": "MatchGameRoomStateType_MatchCompleted"\n'))
+            self.assertTrue(after(end[:30]))
+            self.assertFalse(after(end[30:]))
+            self.assertFalse(after(start + end))
+            self.assertTrue(after(end + start))
+            # Arena was closed mid-match and starts a new log.
+            second = logs / "UTC_Log - 2.log"
+            second.write_bytes(b"")
+            os.utime(second, (first.stat().st_mtime + 60,) * 2)
+            matches.check()
+            self.assertFalse(matches.playing)
+        self.assertIsNone(app.overlay.Matches(lambda: None).check())
+
+    def test_the_button_starts_clear_of_untapped_tabs_and_the_friends_icon(self):
+        o = app.overlay
+        # Measured on Arena at 2560x1440: tabs end at 33% and the icon starts at 92.5%.
+        for height, scale in ((720, 1), (1080, 1), (1080, 1.5), (1440, 1), (1440, 1.5), (2160, 2)):
+            high = round(o.HEIGHT * scale)
+            _, top = o.place((0, 0, height * 16 // 9, height), o.DEFAULT["side"], o.DEFAULT["y"], 44, high)
+            self.assertGreater(top, height * 0.35)
+            self.assertLess(top + high, height * 0.925)
+
+    def test_a_drag_lands_where_it_was_dropped_and_stays_on_screen(self):
+        o, area = app.overlay, (100, 50, 1100, 650)
+        self.assertEqual(o.place(area, "right", 1, 44, 44), (1056, 606))
+        side, y = o.dropped(area, 900, 300, 44)
+        self.assertEqual((side, o.place(area, side, y, 44, 44)), ("right", (1056, 300)))
+        self.assertEqual(o.dropped(area, 0, -500, 44), ("left", 0))
+        self.assertEqual(o.dropped(area, 0, 5000, 44), ("left", 1))
+
+    def test_display_scaling_uses_the_closest_picture(self):
+        self.assertEqual([app.overlay.nearest_scale(d) for d in (96, 120, 144, 192, 480)],
+                         [1, 1.25, 1.5, 2, 3])
+
+    def test_only_a_browser_showing_postboard_is_brought_back(self):
+        found = app.overlay.dashboard
+        self.assertTrue(found("PostBoard - Google Chrome", "chrome.exe"))
+        self.assertTrue(found("Rocks, Matchups · PostBoard — Mozilla Firefox", "firefox.exe"))
+        self.assertFalse(found("nodnallquick/postboard: PostBoard tracker - Google Chrome", "chrome.exe"))
+        self.assertFalse(found("PostBoard - Visual Studio Code", "code.exe"))
+
+    def test_the_setting_is_saved_and_keeps_the_position(self):
+        self.addCleanup(app.button.update, dict(app.overlay.DEFAULT))
+        app.button.update(side="right", y=0.5)
+        self.assertFalse(app.api("overlay", {"on": False})["on"])
+        self.assertFalse(app.api("state", {})["overlay"]["on"])
+        self.assertEqual(app.get("overlay"), dict(on=False, side="right", y=0.5))
+        with self.assertRaises(ValueError):
+            app.api("overlay", {"on": "yes"})
+
+
 if __name__ == "__main__":
     unittest.main()
