@@ -1,10 +1,11 @@
-from core import database, decode, rank, window, parse, segments
+from core import database, latest_database, decode, rank, window, parse, segments
 from collections import Counter
 from datetime import datetime, timezone, date
 from pathlib import Path
 import sqlite3, json, uuid
 import mtgdecks
 import updates
+import startup
 import http.server, os, threading, time, webbrowser, secrets, zlib, sys
 
 ROOT = Path(__file__).resolve().parent
@@ -315,8 +316,9 @@ def watch():
     global status
     filesig = None
     lastday = ""
-    oldfolder = None
+    cardsig = None
     names = None
+    skipped = set()
     lastsync = ""
     while True:
         try:
@@ -341,9 +343,15 @@ def watch():
                     cfg["player"],
                     {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for p in files},
                 )
-                if folder != oldfolder:
-                    names = database(folder)
-                    oldfolder = folder
+                # Arena can add or replace its card database while we are running.
+                # If the new one can't be read yet, stop here and retry next scan:
+                # saving with the old one would lose the new cards for good.
+                cards = latest_database(folder)
+                info = cards.stat()
+                newsig = (str(cards), info.st_size, info.st_mtime_ns)
+                if cardsig != newsig:
+                    names = database(cards)
+                    cardsig = newsig
                 if filesig != sig:
                     status = "Reading Arena logs…"
                     # Only re-read changed sessions and the preceding file for a reconnect.
@@ -367,19 +375,26 @@ def watch():
                             r[0]
                             for r in c.execute("select mid from views where local=1")
                         }
-                    added = []
                     for mid, parts in groups.items():
                         if mid in known:
                             continue
-                        x = decode(
-                            mid, "".join(parts), titles[mid], cfg["player"], names
-                        )
-                        if x:
-                            added.append(x)
-                    if added:
-                        ingest(added, True, "You")
+                        # One bad match must not block the others. Database errors
+                        # are not about the match, so they still retry the scan.
+                        try:
+                            x = decode(
+                                mid, "".join(parts), titles[mid], cfg["player"], names
+                            )
+                            if x:
+                                ingest([x], True, "You")
+                            skipped.discard(mid)
+                        except sqlite3.Error:
+                            raise
+                        except Exception:
+                            skipped.add(mid)
                     filesig = sig
                 status = "Watching Arena · " + time.strftime("%H:%M")
+                if skipped:
+                    status += f" · Matches that could not be saved: {len(skipped)}"
         except Exception as e:
             status = "Check setup: " + (str(e) or "Missing Arena card database")
         wake.wait(30)
@@ -423,6 +438,7 @@ def api(path, q):
             detected="" if get("config") else find_arena(),
             status=status,
             update=updates.state(),
+            startup=startup.state(),
             home=str(HOME),
             dates=dates,
         )
@@ -442,6 +458,14 @@ def api(path, q):
         put("config", dict(folder=str(folder), player=label(q["player"])))
         wake.set()
         return "Watching enabled"
+    if path == "startup":
+        require(type(q["on"]) == bool)
+        if q["on"]:
+            startup.enable()
+        else:
+            startup.disable()
+        put("startup", q["on"])
+        return startup.state()
     if path == "sync":
         return sync(q["day"])
     if path == "import":
@@ -527,15 +551,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(b)
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # On Windows, address reuse would let a second copy share the port.
+    allow_reuse_address = os.name != "nt"
+
+
+def repair_startup():
+    # Only the data folder that turned startup on may move the entry, so a
+    # copy using another LANTERN_HOME (such as the build test) leaves it alone.
+    try:
+        if get("startup"):
+            startup.repair()
+    except (OSError, ValueError):
+        pass
+
+
 if __name__ == "__main__":
     url = "http://" + HOST + "/"
+    silent = "--silent" in sys.argv
     try:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        server = Server(("127.0.0.1", PORT), Handler)
     except OSError:
-        webbrowser.open(url)
+        if not silent:
+            webbrowser.open(url)
         sys.exit()
+    repair_startup()
     threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=updates.watch, daemon=True).start()
-    if "--silent" not in sys.argv:
+    if not silent:
         webbrowser.open(url)
     server.serve_forever()

@@ -712,6 +712,7 @@
         ) +
         '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button>' +
         updatePanel() +
+        startupPanel() +
         '</article><article><h2>Optional local averages</h2><p>Used when the monthly reference is unavailable. Place one Arena text list per archetype in <code>' +
         E(state.home) +
         '/References/YYYY-MM-DD_YYYY-MM-DD</code>, using inclusive UTC dates. Select the last date. Sync reviews pending matches without changing saved labels.</p><input type=date id=day value="' +
@@ -777,6 +778,7 @@
           if (!page.includes(from)) return location.reload();
           const u = await api("updates").catch(() => null);
           if (!u) continue;
+          state.update = u;
           $("status").textContent = u.message;
           if (!u.busy) throw Error(u.message);
         }
@@ -786,11 +788,37 @@
         showUpdate({ ...state.update, busy: false });
       }
     }
+    function startupPanel() {
+      const s = state.startup;
+      if (!s.supported) return "";
+      return (
+        '<hr><label><input id=startup type=checkbox onchange="setStartup(this)"' +
+        (s.on ? " checked" : "") +
+        "> Start PostBoard when I sign in to Windows</label><p>Runs quietly in the background without opening this page.</p>" +
+        (s.on && s.blocked
+          ? "<p><em>Windows is blocking this. Open Windows Settings → Apps → Startup and turn on PostBoard.</em></p>"
+          : "")
+      );
+    }
+    async function setStartup(box) {
+      try {
+        state.startup = await api("startup", { on: box.checked });
+        note(
+          state.startup.on
+            ? "PostBoard will start when you sign in"
+            : "PostBoard will no longer start when you sign in",
+        );
+      } catch (e) {
+        box.checked = !box.checked;
+        throw e;
+      }
+      if (state.startup.on && state.startup.blocked) go(tab);
+    }
     async function shutdown() {
       if (confirm("Stop the local watcher and server?")) {
         await api("stop");
         document.body.textContent =
-          "PostBoard stopped. Use PostBoard.exe to start again.";
+          "PostBoard stopped. Open PostBoard again to restart it.";
       }
     }
     async function configure() {

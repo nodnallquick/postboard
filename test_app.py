@@ -1,4 +1,5 @@
-import os, tempfile, copy, unittest, uuid
+import os, tempfile, copy, unittest, uuid, json, sqlite3, contextlib, runpy
+from pathlib import Path
 
 tmp = tempfile.TemporaryDirectory()
 os.environ["LANTERN_HOME"] = tmp.name
@@ -6,6 +7,7 @@ import app
 import hashlib, io, json
 import updates
 from unittest.mock import patch
+import socket
 
 
 def sample():
@@ -38,6 +40,92 @@ def opposite(x):
     y.update(seat=2, win=False)
     y["games"][0].update(win=False, play=False)
     return y
+
+
+def match_log(mid, timestamp=True, extra=()):
+    """A made-up one-game match: player Me in seat 1 beats a foe showing cards 2 and extra."""
+
+    def line(state):
+        obj = {"greToClientEvent": {"greToClientMessages": [{"gameStateMessage": state}]}}
+        if timestamp:
+            obj["timestamp"] = "1772000000000"
+        return json.dumps(obj)
+
+    foes = [
+        dict(grpId=g, instanceId=g, ownerSeatId=2, type="GameObjectType_Card")
+        for g in (2, *extra)
+    ]
+    main = ",".join(str(g) for g in [1] * (60 - len(extra)) + list(extra))
+    return "\n".join([
+        "Connecting to matchId " + mid,
+        '"playerName": "Me", "systemSeatId": 1 "eventId": "test"',
+        f'"deckCards": [{main}] "sideboardCards": [2]',
+        line(dict(
+            gameInfo=dict(matchID=mid, gameNumber=1),
+            turnInfo=dict(turnNumber=1, activePlayer=1),
+            gameObjects=foes,
+        )),
+        line(dict(gameInfo=dict(
+            matchID=mid, gameNumber=1, stage="GameStage_GameOver",
+            results=[dict(scope="MatchScope_Game", winningTeamId=1),
+                     dict(scope="MatchScope_Match", winningTeamId=1)],
+        ))),
+    ]) + "\n"
+
+
+class Arena:
+    """A made-up MTGA_Data folder."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.raw = self.folder / "Downloads" / "Raw"
+        self.raw.mkdir(parents=True)
+        (self.folder / "Logs").mkdir()
+        self.clock = 1_772_000_000
+        app.put("config", dict(folder=str(self.folder), player="Me"))
+
+    def stamp(self, path):
+        self.clock += 60
+        os.utime(path, (self.clock, self.clock))
+
+    def cards(self, version, names):
+        path = self.raw / f"Raw_CardDatabase_{version}.mtga"
+        path.unlink(missing_ok=True)
+        c = sqlite3.connect(path)
+        c.execute("create table Cards(GrpId integer,TitleId integer)")
+        c.execute("create table Localizations_enUS(LocId integer,Loc text)")
+        c.executemany("insert into Cards values(?,?)", [(g, g) for g in names])
+        c.executemany("insert into Localizations_enUS values(?,?)", names.items())
+        c.commit()
+        c.close()
+        self.stamp(path)
+        return path
+
+    def log(self, name, text):
+        path = self.folder / "Logs" / f"UTC_Log - {name}.log"
+        path.write_text(text, "utf8")
+        self.stamp(path)
+
+    def watch(self, *between):
+        """Run the real watch loop, calling each step between scans."""
+
+        class Stop(Exception):
+            pass
+
+        steps = iter(between)
+
+        def wait(_):
+            step = next(steps, None)
+            if not step:
+                raise Stop
+            step()
+
+        with patch.object(app, "wake") as wake, patch.object(app, "start_refresh"):
+            wake.wait.side_effect = wait
+            try:
+                app.watch()
+            except Stop:
+                pass
 
 
 class Tests(unittest.TestCase):
@@ -123,6 +211,206 @@ class Tests(unittest.TestCase):
         app.api("correct", dict(x, name="Custom"))
         app.ingest([x], True, "You")
         self.assertEqual(app.listing()[0]["arch"], "Custom")
+
+    def arena(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return Arena(Path(folder.name) / "MTGA_Data")
+
+    def test_new_card_database_while_running(self):
+        arena = self.arena()
+        old, new = str(uuid.uuid4()), str(uuid.uuid4())
+        arena.cards("old", {1: "Island", 2: "Bear"})
+        arena.log("1", match_log(old))
+
+        def update():
+            arena.cards("new", {1: "Island", 2: "Bear", 3: "New Card"})
+            arena.log("2", match_log(new, extra=[3]))
+
+        arena.watch(update)
+        rows = {r["id"]: r for r in app.listing()}
+        self.assertEqual(set(rows), {old, new})
+        self.assertEqual(rows[new]["main"], {"Island": 59, "New Card": 1})
+        self.assertEqual(rows[new]["games"][0]["seen"], ["Bear", "New Card"])
+
+    def test_card_database_replaced_or_incomplete(self):
+        arena = self.arena()
+        mid = str(uuid.uuid4())
+        path = arena.cards("same", {1: "Island", 2: "Bear"})
+        arena.log("1", match_log(str(uuid.uuid4())))
+
+        def partial():
+            path.write_bytes(b"")
+            arena.stamp(path)
+            arena.log("2", match_log(mid, extra=[3]))
+
+        def complete():
+            # Nothing is saved with outdated names while the update is unreadable.
+            self.assertNotIn(mid, {r["id"] for r in app.listing()})
+            self.assertIn("Check setup", app.status)
+            arena.cards("same", {1: "Island", 2: "Bear", 3: "New Card"})
+
+        arena.watch(partial, complete)
+        row = next(r for r in app.listing() if r["id"] == mid)
+        self.assertEqual(row["games"][0]["seen"], ["Bear", "New Card"])
+
+    def test_missing_timestamp_does_not_block_others(self):
+        arena = self.arena()
+        before, bad, after, later = (str(uuid.uuid4()) for _ in range(4))
+        arena.cards("1", {1: "Island", 2: "Bear"})
+        text = match_log(before) + match_log(bad, timestamp=False) + match_log(after)
+        arena.log("1", text)
+        arena.watch(lambda: arena.log("1", text + match_log(later)))
+        self.assertEqual({r["id"] for r in app.listing()}, {before, after, later})
+        self.assertIn("could not be saved: 1", app.status)
+
+    def test_conflicting_match_does_not_block_others(self):
+        arena = self.arena()
+        clash, good = str(uuid.uuid4()), str(uuid.uuid4())
+        shared = opposite(sample())
+        shared.update(id=clash, win=True)
+        shared["games"][0]["win"] = True
+        app.ingest([shared], False, "Friend")
+        arena.cards("1", {1: "Island", 2: "Bear"})
+        arena.log("1", match_log(clash) + match_log(good))
+        arena.watch()
+        self.assertEqual({r["id"] for r in app.listing() if r["local"]}, {good})
+        self.assertEqual({r["id"] for r in app.listing() if not r["local"]}, {clash})
+
+    def test_database_failure_is_retried(self):
+        arena = self.arena()
+        mid = str(uuid.uuid4())
+        arena.cards("1", {1: "Island", 2: "Bear"})
+        arena.log("1", match_log(mid))
+        ingest, calls = app.ingest, []
+
+        def locked_once(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return ingest(*args)
+
+        with patch.object(app, "ingest", locked_once):
+            arena.watch(lambda: None)
+        self.assertEqual({r["id"] for r in app.listing()}, {mid})
+
+
+class FakeRegistry:
+    """Just enough of winreg to run the startup tests off Windows."""
+
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ = "HKCU", 2, 1
+
+    def __init__(self):
+        self.keys = {}
+
+    def CreateKeyEx(self, root, key, reserved=0, access=0):
+        self.keys.setdefault(key, {})
+        return self.OpenKey(root, key)
+
+    def OpenKey(self, root, key, reserved=0, access=0):
+        if root != self.HKEY_CURRENT_USER or key not in self.keys:
+            raise FileNotFoundError(key)
+        return contextlib.nullcontext(self.keys[key])
+
+    def QueryValueEx(self, key, name):
+        if name not in key:
+            raise FileNotFoundError(name)
+        return key[name], self.REG_SZ
+
+    def SetValueEx(self, key, name, reserved, kind, value):
+        key[name] = value
+
+    def DeleteValue(self, key, name):
+        if name not in key:
+            raise FileNotFoundError(name)
+        del key[name]
+
+
+class StartupTests(unittest.TestCase):
+    def setUp(self):
+        with app.conn() as c:
+            c.execute("delete from settings")
+        self.registry = FakeRegistry()
+        self.use(app.startup, "winreg", self.registry)
+
+    def use(self, *args, **kwargs):
+        p = patch.object(*args, **kwargs)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_as(self, path):
+        self.use(app.startup.sys, "frozen", True, create=True)
+        self.use(app.startup.sys, "executable", path)
+
+    def entry(self):
+        return app.startup.read(app.startup.RUN)
+
+    def test_off_by_default_then_on_and_off(self):
+        self.run_as(r"C:\My Apps\PostBoard.exe")
+        self.assertFalse(app.api("state", {})["startup"]["on"])
+        app.repair_startup()
+        self.assertIsNone(self.entry())
+        self.assertTrue(app.api("startup", {"on": True})["on"])
+        self.assertEqual(self.entry(), r'"C:\My Apps\PostBoard.exe" --silent')
+        for _ in range(2):
+            self.assertFalse(app.api("startup", {"on": False})["on"])
+            self.assertIsNone(self.entry())
+
+    def test_update_moves_entry(self):
+        self.run_as(r"C:\Old\PostBoard.exe")
+        app.api("startup", {"on": True})
+        self.run_as(r"C:\New\PostBoard.exe")
+        app.repair_startup()
+        self.assertEqual(self.entry(), r'"C:\New\PostBoard.exe" --silent')
+        # Removed outside PostBoard: stay removed.
+        app.startup.disable()
+        app.repair_startup()
+        self.assertIsNone(self.entry())
+
+    def test_other_data_folder_leaves_entry(self):
+        self.run_as(r"C:\Old\PostBoard.exe")
+        app.startup.enable()
+        self.run_as(r"C:\Temp\PostBoard.exe")
+        app.repair_startup()
+        self.assertEqual(self.entry(), r'"C:\Old\PostBoard.exe" --silent')
+
+    def test_switched_off_in_windows(self):
+        app.startup.enable()
+        for first, blocked in ((2, False), (3, True)):
+            self.registry.keys[app.startup.APPROVED] = {"PostBoard": bytes([first] + [0] * 11)}
+            self.assertEqual(app.startup.state()["blocked"], blocked)
+
+    def test_long_path_rejected(self):
+        self.run_as("C:\\" + "a" * 260 + "\\PostBoard.exe")
+        with self.assertRaises(ValueError):
+            app.api("startup", {"on": True})
+        self.assertIsNone(self.entry())
+        self.assertFalse(app.get("startup"))
+
+    def test_source_command(self):
+        line = app.startup.command()
+        self.assertIn('app.py" --silent', line)
+
+    def test_unsupported(self):
+        self.use(app.startup, "winreg", None)
+        self.assertFalse(app.startup.state()["supported"])
+        with self.assertRaises(ValueError):
+            app.startup.enable()
+
+    def test_second_copy_exits(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with app.Server(("127.0.0.1", port), app.Handler):
+            with self.assertRaises(OSError):
+                app.Server(("127.0.0.1", port), app.Handler)
+            # A quiet second copy leaves without a browser tab.
+            with patch.dict(os.environ, LANTERN_PORT=str(port)), patch.object(
+                app.sys, "argv", ["app.py", "--silent"]
+            ), patch.object(app.webbrowser, "open") as browser:
+                with self.assertRaises(SystemExit):
+                    runpy.run_path(app.__file__, run_name="__main__")
+            browser.assert_not_called()
 
 
 class UpdateTests(unittest.TestCase):

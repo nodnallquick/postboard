@@ -2,17 +2,25 @@
 
 ## Windows 10 or 11 (64-bit x64)
 
-1. Download **[PostBoard.exe](https://github.com/nodnallquick/postboard/releases/latest/download/PostBoard.exe)**. No installer or separate Python download is needed.
-2. Double-click **PostBoard.exe**. Follow the prompts in your browser.
+1. Download **[PostBoard-Setup.exe](https://github.com/nodnallquick/postboard/releases/latest/download/PostBoard-Setup.exe)** and run it. It needs no administrator rights or separate Python download. Windows may show a warning because the installer is unsigned.
+2. PostBoard opens in your browser. Follow the prompts there.
 3. Finish a match with Detailed Logs enabled. The tracker checks every 30 seconds.
 
-Close the tab to keep tracking in the background. Double-click PostBoard.exe to reopen the dashboard or start tracking again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**.
+Close the tab to keep tracking in the background. Open PostBoard from the Start menu to reopen the dashboard or start tracking again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**.
 
-To upgrade, stop the previous tracker first. Your history and settings stay in the original LanternArena data folder. Windows may show a warning because the executable is unsigned.
+To skip reopening it after every restart, turn on **Settings & sharing → Start PostBoard when I sign in to Windows**. It is off by default, needs no administrator rights, and starts the tracker in the background without opening a browser tab. Turning it off removes the startup entry.
+
+PostBoard checks this repository's GitHub releases for updates when it starts and every six hours. The check sends no player or match information. When there is a new version, an **Update** button appears at the top of the dashboard. It downloads the installer, checks it against the checksum GitHub publishes, closes PostBoard, updates it and starts it again. You can also check from **Settings & sharing → Updates**, or run a newer PostBoard-Setup.exe yourself while PostBoard is running.
+
+If you used an earlier PostBoard.exe download, run the installer once. It closes the running copy, and your history and settings stay in the original LanternArena data folder. You can then delete the old download. If starting at sign-in is on, it moves to the installed copy.
+
+To uninstall, use Windows **Settings → Apps**. This also removes the sign-in entry. Your match history stays in the LanternArena folder until you delete it.
 
 ## Building on Windows
 
-With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first.
+With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first. To build `dist/PostBoard-Setup.exe` too, install Inno Setup 6 and add a version, as in `python build_windows.py 0.4.0`. Builds without a version don't check for updates.
+
+To release, run the **Windows release** workflow with a new version such as `v0.4.0`. It installs the build over the previous release while that is running, has it update itself, uninstalls it, and publishes only if all of that works. `check_installer.py` holds those checks. Run it only on a machine without PostBoard installed.
 
 ## Running from source
 
@@ -20,9 +28,9 @@ A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. 
 
 ## Run
 
-1. Extract this directory. Double-click Start.bat or run `py -3 app.py` in PowerShell for diagnostics. The interface opens at http://127.0.0.1:8765/ . Closing the browser leaves the process running. Settings & sharing → Stop tracker shuts it down. Start it again after a reboot.
-2. Enter your display name without the numeric suffix and your MTGA_Data directory under Settings & sharing. Save & watch. The tracker checks local UTC_Log files in Logs recursively every 30 seconds and reads the latest Downloads/Raw/Raw_CardDatabase_*.mtga read-only. Refresh after the first scan. The initial import can take several seconds. It requires both a completed match and the relevant detailed log messages. A missing or unsupported match may be skipped.
-3. To import archived sessions, use a separate folder named MTGA_Data with Logs and Downloads/Raw subfolders, then return to the live path with the same player. Keep one player per data directory. Local SQLite and references live under %USERPROFILE%\LanternArena. Set LANTERN_HOME to use another folder. Back up that folder while stopped. Keep private files outside the source folder.
+1. Extract this directory. Double-click Start.bat or run `py -3 app.py` in PowerShell for diagnostics. The interface opens at http://127.0.0.1:8765/ . Closing the browser leaves the process running. Settings & sharing → Stop tracker shuts it down. Start it again after a reboot, or turn on starting at sign-in there.
+2. Enter your display name without the numeric suffix and your MTGA_Data directory under Settings & sharing. Save & watch. The tracker checks local UTC_Log files in Logs recursively every 30 seconds and reads the latest Downloads/Raw/Raw_CardDatabase_*.mtga read-only, picking up a new one while running. Refresh after the first scan. The initial import can take several seconds. It requires both a completed match and the relevant detailed log messages. A missing or unsupported match may be skipped. The status line counts matches that could not be saved.
+3. To import archived sessions, use a separate folder named MTGA_Data with Logs and Downloads/Raw subfolders, then return to the live path with the same player. Keep one player per data directory. Local SQLite and references live under %USERPROFILE%\LanternArena. Set LANTERN_HOME to use another folder. To combine that with starting at sign-in, set it as a Windows user environment variable. Back up that folder while stopped. Keep private files outside the source folder.
 4. Use Matches → Review for each game's hands, sideboarding, event replay and manual corrections. The dashboard refreshes every 30 seconds outside Settings and Review. Times are UTC.
 
 ## Archetypes and plans
