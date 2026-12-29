@@ -1,9 +1,9 @@
-from core import database, latest_database, decode, rank, window, parse, segments
+from core import database, latest_database, decode, nearest, rank, window, parse, segments
 from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone, date
 from pathlib import Path
-import sqlite3, json, uuid
+import hashlib, sqlite3, json, uuid
 import cards
 import mtgdecks
 import updates
@@ -128,7 +128,8 @@ def validate(x):
                 require(owner in (0, 1, 2))
 
 
-def classify(c, x):
+def averages(c, x):
+    """The archetype averages that apply to a match, and where they are from."""
     day = x["date"][:10]
     event = x["event"].casefold()
     excluded = ("historic", "alchemy", "draft", "sealed", "brawl", "timeless",
@@ -137,13 +138,18 @@ def classify(c, x):
     if cached and not any(word in event for word in excluded):
         data = json.loads(cached[0])
         idx = data["decks"]
-        period = "MTGDecks · Standard · Last month · fetched " + data["day"]
-    else:
-        row = c.execute("select body from snapshots where day=?", (day,)).fetchone()
-        if not row:
-            return
-        idx = json.loads(row[0])
-        period = window(date.fromisoformat(day))
+        return idx, "MTGDecks · Standard · Last month · fetched " + data["day"]
+    row = c.execute("select body from snapshots where day=?", (day,)).fetchone()
+    if row:
+        return json.loads(row[0]), window(date.fromisoformat(day))
+    return None
+
+
+def classify(c, x):
+    found = averages(c, x)
+    if not found:
+        return
+    idx, period = found
     games = x["games"]
     first = rank(games[0]["seen"], idx, True)
     full = rank(set(k for g in games for k in g["seen"]), idx, False)
@@ -237,6 +243,39 @@ def listing():
                 "select local,author,summary from views order by local desc,seat,mid"
             )
         ]
+
+
+def archetypes(rows):
+    """Add the archetype each player's own deck belongs to, as "own".
+
+    A list keeps the archetype it first matched, so results don't move between
+    decks when the averages change. Names set by hand always win.
+    """
+    chosen, known = get("archetypes", {}), get("lists", {})
+    learned, last, ids = {}, {}, {}
+    with conn() as c:
+        for x in sorted(rows, key=lambda x: x["date"], reverse=True):
+            deck = (x["author"], x["deck"])
+            cards_in = json.dumps(sorted(x["main"].items()))
+            if cards_in not in ids:
+                ident = ids[cards_in] = hashlib.sha256(cards_in.encode()).hexdigest()[:20]
+                if ident not in known:
+                    found = averages(c, x)
+                    name = nearest(x["main"], found[0]) if found else None
+                    if name:
+                        known[ident] = learned[ident] = name
+            name = known.get(ids[cards_in])
+            if name:
+                last.setdefault(deck, name)
+    if learned:
+        put("lists", get("lists", {}) | learned)
+    for x in rows:
+        deck = (x["author"], x["deck"])
+        ident = ids[json.dumps(sorted(x["main"].items()))]
+        # A list too unusual to match follows the deck's other lists.
+        x["own"] = (chosen.get(deck[0], {}).get(deck[1])
+                    or known.get(ident) or last.get(deck) or x["deck"])
+    return rows
 
 
 def fetch(c, mid, seat):
@@ -497,7 +536,7 @@ def api(path, q):
         with conn() as c:
             dates = [a for (a,) in c.execute("select day from snapshots")]
         return dict(
-            rows=listing(), meta=meta,
+            rows=archetypes(listing()), meta=meta,
             config=get("config", {}),
             detected="" if get("config") else find_arena(),
             status=status,
@@ -530,6 +569,16 @@ def api(path, q):
             startup.disable()
         put("startup", q["on"])
         return startup.state()
+    if path == "archetype":
+        author, deck = label(q["author"]), label(q["deck"])
+        chosen = get("archetypes", {})
+        if q["name"].strip():
+            chosen.setdefault(author, {})[deck] = label(q["name"])
+        else:
+            chosen.get(author, {}).pop(deck, None)
+        put("archetypes", chosen)
+        return next((x["own"] for x in archetypes(listing())
+                     if (x["author"], x["deck"]) == (author, deck)), "")
     if path == "sync":
         return sync(q["day"])
     if path == "import":

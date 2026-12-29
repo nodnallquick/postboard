@@ -66,6 +66,26 @@ def rank(cards, index, first):
     return top[1], scores
 
 
+def nearest(main, index):
+    """The archetype whose average list shares the most of this full deck."""
+    deck = Counter()
+    for name, n in main.items():
+        if key(name) not in basics:
+            deck[key(name)] += n
+    freq = Counter(k for a, b in index.values() for k in a)
+    # Lands and staples that many archetypes play say little.
+    wt = {k: 0.15 + math.log((len(index) + 1) / (1 + freq[k])) for k in deck}
+    whole = sum(wt[k] * n for k, n in deck.items())
+    if not whole or len(index) < 2:
+        return None
+    (best, name), (second, _) = sorted(
+        ((sum(wt[k] * min(n, a.get(k, 0)) for k, n in deck.items()) / whole, group)
+         for group, (a, b) in index.items()),
+        reverse=True,
+    )[:2]
+    return name if best >= 0.35 and best - second >= 0.05 else None
+
+
 def latest_database(folder):
     return max(
         (folder / "Downloads" / "Raw").glob("Raw_CardDatabase_*.mtga"),

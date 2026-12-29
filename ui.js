@@ -117,12 +117,12 @@ function select() {
     ),
     versions = [
       ALL.version,
-      ...distinct(inDeck.map((x) => x.v)).sort((a, b) => a.slice(1) - b.slice(1)),
+      ...distinct(inDeck.flatMap((x) => [x.list, x.ver])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     ];
   if (pick.deck === ALL.deck || !versions.includes(pick.version))
     pick.version = ALL.version;
   const inBuild = inDeck.filter(
-      (x) => pick.version === ALL.version || x.v === pick.version,
+      (x) => pick.version === ALL.version || x.list === pick.version || x.ver === pick.version,
     ),
     opps = [ALL.opp, ...distinct(inBuild.map((x) => x.arch)).sort()];
   if (!opps.includes(pick.opp)) pick.opp = ALL.opp;
@@ -181,11 +181,16 @@ async function load(auto = false) {
   const versions = new Map();
   state.rows.forEach((x, i) => (x.i = i));
   for (const x of [...state.rows].sort((a, b) => a.date.localeCompare(b.date))) {
-    if (!versions.has(x.deck)) versions.set(x.deck, []);
-    const vs = versions.get(x.deck),
+    // Results are grouped by archetype. The list is the deck as saved in Arena.
+    x.title = x.deck;
+    x.list = x.title + (x.local ? "" : ` (${x.author})`);
+    x.deck = x.own || x.title;
+    if (!versions.has(x.list)) versions.set(x.list, []);
+    const vs = versions.get(x.list),
       k = sig(x);
     if (!vs.includes(k)) vs.push(k);
-    x.v = "V" + (vs.indexOf(k) + 1);
+    x.v = vs.indexOf(k) + 1;
+    x.ver = `${x.list}, version ${x.v}`;
   }
   render();
   loadCards();
@@ -207,7 +212,7 @@ const games = (a) => a.flatMap((x) => x.games.map((g, i) => ({ ...g, n: i + 1, x
 
 const rateHtml = (a) =>
     a.length
-      ? `<span class="rate${a.length < THIN ? " thin" : ""}"><b>${pct(a)}</b><span>${rec(a)}</span></span>`
+      ? `<span class="rate${a.length < THIN ? " thin" : ""}"><b class="${verdict(a)}">${pct(a)}</b><span>${rec(a)}</span></span>`
       : `<span class="quiet">–<span class="sr">No games</span></span>`,
   rateCol = (label, of) => ({
     label,
@@ -236,7 +241,7 @@ function shift(g1, post) {
       .join(", ");
   return `<span class="shift" role="img" aria-label="${label || "No games"}">${
     a !== null && b !== null
-      ? `<i style="left:${at(Math.min(a, b))};width:${at(Math.abs(a - b))}"></i>`
+      ? `<i class="${b > a ? "up" : "down"}" style="left:${at(Math.min(a, b))};width:${at(Math.abs(a - b))}"></i>`
       : ""
   }${a !== null ? `<span class="mark" style="left:${at(a)}"></span>` : ""}${
     b !== null ? `<span class="mark post" style="left:${at(b)}"></span>` : ""
@@ -261,8 +266,6 @@ const strip = (list) =>
     return `${x.win ? "Won" : "Lost"} ${w}–${x.games.length - w}`;
   };
 
-// Versions of a deck are combined everywhere until someone picks one.
-const version = (v) => "Version " + v.slice(1);
 
 function when(iso, long = false) {
   const d = new Date(iso);
@@ -349,7 +352,7 @@ function matchTable(id, rows, max) {
         `<button class="open" id="${id}-${x.id}" data-act="open" data-i="${x.i}">${E(x.arch)}<span class="sr">, ${result(x)}, review match</span></button>`,
     },
     { label: "Games", html: (x) => strip(x.games) },
-    { label: "Result", sort: (x) => +x.win, html: result },
+    { label: "Result", sort: (x) => +x.win, html: (x) => `<span class="${x.win ? "good" : "bad"}">${result(x)}</span>` },
     ...(tab === "all"
       ? [{ label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: (x) => E(x.deck) }]
       : []),
@@ -483,7 +486,7 @@ function filterBar({ decks, versions, opps }) {
         ? who + field("deck", "Deck", decks, pick.deck) + against + clear
         : (pick.version === ALL.version
             ? ""
-            : field("version", "Only", versions.map((v) => [v, v === ALL.version ? v : version(v)]), pick.version)) + against + clear
+            : field("version", "Only", versions, pick.version)) + against + clear
   }</div>`;
 }
 
@@ -555,13 +558,22 @@ function decks() {
       return `<li>
         <span class="cover">${cover ? `<img src="${art(cover)}" alt="" />` : ""}</span>
         <div class="who"><h2><button class="open" id="deck-${i}" data-act="deck" data-deck="${E(name)}">${E(name)}</button></h2>
-          <p>${pips(x)}<span>Played ${ago(x.date)}</span></p></div>
+          <p>${pips(x)}${made(a, name)}<span>Played ${ago(x.date)}</span></p></div>
         ${form(a, 20)}
         <div class="trend">${shift(game1(gs), postboard(gs))}<span class="ends"><span>${pct(game1(gs))}</span><span>${pct(postboard(gs))}</span></span></div>
         <p class="verdict"><b class="${verdict(a)}">${pct(a)}</b><span>${rec(a)}</span></p></li>`;
     })
     .join("")}</ul>${credit()}`;
 }
+// Which of the reader's decks an archetype is made of, when its name doesn't say.
+const made = (a, name) => {
+  const lists = distinct(a.map((x) => x.list));
+  return lists.length > 1
+    ? `<span title="${E(lists.join("\n"))}">${lists.length} decks</span>`
+    : lists[0] === name
+      ? ""
+      : `<span>${E(lists[0])}</span>`;
+};
 // Wins stand above the line and losses hang below it, oldest first.
 const form = (a, n) => {
   const last = a.slice(0, n).reverse();
@@ -569,6 +581,8 @@ const form = (a, n) => {
     .map((x) => `<i${x.win ? ' class="won"' : ""}></i>`)
     .join("")}</div>`;
 };
+const form30 = (a) =>
+  `Last ${plural(a.length, "match", "matches")}: <b class="good">${wins(a)} won</b>, <b class="bad">${a.length - wins(a)} lost</b>. Newest on the right.`;
 const credit = () =>
   Object.values(info).some((c) => c?.art)
     ? '<p class="note">Card art and details come from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>. Art belongs to Wizards of the Coast and its artists.</p>'
@@ -606,7 +620,7 @@ function deckView(options) {
   return `<header class="banner">${cover ? `<img src="${art(cover)}" alt="" />` : ""}
       <a class="back" href="#decks">${icon("prev")}Decks</a>
       <h1>${E(x.deck)}</h1>
-      <p>${pips(x)}<span>${count(mine)}, last played ${ago(x.date)}</span></p></header>
+      <p>${pips(x)}${made(mine, x.deck)}<span>${count(mine)}, last played ${ago(x.date)}</span></p></header>
     <div class="local"><nav aria-label="${E(x.deck)}">${links(DECK, tab)}</nav>${
       tab === "list" ? "" : filterBar(options)
     }</div>
@@ -660,31 +674,40 @@ function changed(x, before) {
 
 function deckList() {
   const mine = deckRows(),
-    versions = groups(mine, (x) => x.v).sort((a, b) => b[0].slice(1) - a[0].slice(1)),
+    lists = groups(mine, (x) => x.list),
     one = pick.version !== ALL.version,
-    x = newest(one ? mine.filter((y) => y.v === pick.version) : mine);
+    x = newest(one ? mine.filter((y) => y.list === pick.version || y.ver === pick.version) : mine),
+    only = (key, id) =>
+      `<button id="${id}" data-act="version" data-v="${E(key)}" aria-pressed="${pick.version === key}">${pick.version === key ? "Show all" : "Show only this"}</button>`;
   return `<div class="paper"><div class="head"><h2>${
-      one ? version(x.v) : versions.length > 1 ? "Latest list" : "Main deck and sideboard"
+      one ? E(pick.version) : lists.length > 1 ? "Latest list, " + E(x.list) : "Latest list"
     }</h2><button data-act="copyDeck" data-i="${x.i}">Copy deck for Arena</button></div>
     <div class="sheet"><div class="main">${byKind(x.main)
       .map(([k, rows]) => sheet(k, rows))
       .join("")}</div>
       <div class="side-list">${Object.keys(x.side).length ? sheet("Sideboard", inCurve(x.side)) : ""}</div></div></div>
-    ${
-      versions.length > 1
-        ? `<div class="block"><h2>Versions</h2>
-      <p class="quiet">Results combine every version unless you pick one here.</p>
-      <ol class="versions">${versions
-        .map(([v, a], i) => {
-          const on = pick.version === v;
-          return `<li><div><h3>${version(v)}</h3><span class="quiet">From ${day(a.at(-1).date)}</span></div>
-          <div>${versions[i + 1] ? changed(a[0], versions[i + 1][1][0]) : '<p class="quiet">First recorded list</p>'}</div>
-          <p>${rateHtml(a)}</p>
-          <button id="v-${v}" data-act="version" data-v="${v}" aria-pressed="${on}">${on ? "Show all versions" : "Show only this"}</button></li>`;
+    <div class="block"><h2>Decks counted as ${E(x.deck)}</h2>
+      <p class="quiet">Results combine every deck and version here unless you pick one.</p>
+      ${lists
+        .map(([name, a], n) => {
+          const versions = groups(a, (y) => y.ver).sort((p, q) => q[1][0].v - p[1][0].v);
+          return `<section class="member"><header><h3>${E(name)}</h3><p>${rateHtml(a)}</p>
+            <div class="actions"><button id="archetype-${n}" data-act="archetype" data-i="${a[0].i}">Change archetype</button>${
+              lists.length > 1 ? only(name, "list-" + n) : ""
+            }</div></header>
+          ${
+            versions.length > 1
+              ? `<ol class="versions">${versions
+                  .map(
+                    ([key, b], i) => `<li><div><h4>Version ${b[0].v}</h4><span class="quiet">From ${day(b.at(-1).date)}</span></div>
+          <div>${versions[i + 1] ? changed(b[0], versions[i + 1][1][0]) : '<p class="quiet">First recorded list</p>'}</div>
+          <p>${rateHtml(b)}</p>${only(key, `v-${n}-${b[0].v}`)}</li>`,
+                  )
+                  .join("")}</ol>`
+              : ""
+          }</section>`;
         })
-        .join("")}</ol></div>`
-        : ""
-    }${credit()}`;
+        .join("")}</div>${credit()}`;
 }
 
 function setup() {
@@ -751,10 +774,10 @@ function overview() {
     of = ([, a]) => games(a);
   return `<div class="lead">
       <div><h2>${foe ? "Against " + E(foe) : "Match win rate"}</h2>
-        <b class="figure">${pct(pool)}</b>
+        <b class="figure${verdict(pool)}">${pct(pool)}</b>
         <span>${rec(pool)} in ${plural(pool.length, "match", "matches")}</span>
         ${form(pool, 30)}
-        <span class="small quiet">Last ${Math.min(30, pool.length)}: wins up, losses down</span>
+        <span class="small quiet">${form30(pool.slice(0, 30))}</span>
       </div>
       <div class="phases"><h2>${headline(g1, post)}</h2>
         <div class="scroll"><table aria-label="Game win rate by phase and seat">
@@ -1137,7 +1160,7 @@ function settings() {
     section = (title, body, lead = "") =>
       `<section class="setting"><div><h2>${title}</h2>${lead ? `<p class="quiet">${lead}</p>` : ""}</div><div class="stack">${body}</div></section>`,
     what = [
-      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? ", " + version(pick.version).toLowerCase() : ""),
+      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? ", only " + E(pick.version) : ""),
       pick.opp !== ALL.opp && "against " + E(pick.opp),
     ].filter(Boolean);
   return (
@@ -1180,7 +1203,7 @@ function settings() {
       "Only your own seat is included.",
     ) +
     section(
-      "Opponent decks",
+      "Archetypes",
       `<p id="metaStatus" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}
       <details><summary>Decks included</summary><p id="metaNames" class="quiet">${E(state.meta.names.join(", ") || "None yet")}</p></details>
       <details><summary>Use your own average decks</summary><form class="stack" data-submit="syncNow">
@@ -1190,7 +1213,7 @@ function settings() {
         <p id="syncError" class="problem" role="alert"></p>
         <button>Load deck files</button>
         <p class="quiet">Loaded so far: ${E(state.dates.join(", ") || "none")}</p></form></details>`,
-      'Matches are named by comparing cards seen with <a href="https://mtgdecks.net/Standard" target="_blank" rel="noreferrer">MTGDecks</a> Standard averages. PostBoard updates them weekly. Names already saved don\'t change.',
+      'Your decks, and the cards opponents show, are compared with <a href="https://mtgdecks.net/Standard" target="_blank" rel="noreferrer">MTGDecks</a> Standard averages. PostBoard updates them weekly. Names already saved don\'t change.',
     ) +
     section(
       "Updates",
@@ -1392,7 +1415,7 @@ async function openMatch(i) {
                 .join("")}</ul>`
             : ""
         }</div>
-        <div><h3>Match</h3><ul class="plain"><li>${E(x.event)}</li><li>Deck ${version(x.v).toLowerCase()}</li><li class="quiet small">${E(x.id)}</li></ul></div>
+        <div><h3>Match</h3><ul class="plain"><li>${E(x.event)}</li><li>Deck: ${E(x.ver)}</li><li class="quiet small">${E(x.id)}</li></ul></div>
       </div></details>
     </div>`;
   if (!$("dlg").open) $("dlg").showModal();
@@ -1406,6 +1429,9 @@ const deckLines = (d) =>
       .join("") || "<li>None</li>"
   }</ul>`;
 
+const nameList = (names) =>
+  `<datalist id="names">${names.map((n) => `<option value="${E(n)}"></option>`).join("")}</datalist>`;
+
 async function rename(assign) {
   const x = current;
   let name = "";
@@ -1416,9 +1442,7 @@ async function rename(assign) {
     ]).sort();
     const ok = await ask({
       title: "Change opponent's deck",
-      body: `<label class="field"><span>Deck name</span><input id="newName" list="names" required maxlength="200" autocomplete="off" value="${E(x.arch)}" /></label><datalist id="names">${names
-        .map((n) => `<option value="${E(n)}"></option>`)
-        .join("")}</datalist>`,
+      body: `<label class="field"><span>Deck name</span><input id="newName" list="names" required maxlength="200" autocomplete="off" value="${E(x.arch)}" /></label>${nameList(names)}`,
       action: "Save name",
     });
     name = $("newName").value.trim();
@@ -1594,6 +1618,24 @@ const actions = {
   deck(el) {
     openDeck(el.dataset.deck);
     location.hash = "overview";
+  },
+  async archetype(el) {
+    const x = state.rows[+el.dataset.i],
+      names = distinct([
+        ...state.meta.names,
+        ...state.rows.flatMap((y) => [y.arch, y.own]).filter((a) => a && !UNREAD.includes(a)),
+      ]).sort();
+    const ok = await ask({
+      title: "Change archetype for " + E(x.list),
+      body: `<label class="field"><span>Archetype</span><input id="newName" list="names" maxlength="200" autocomplete="off" value="${E(x.deck)}" />
+        <small>Decks with the same archetype count together. Leave this empty to match the deck with MTGDecks.</small></label>${nameList(names)}`,
+      action: "Save archetype",
+    });
+    if (!ok) return;
+    const saved = await api("archetype", { author: x.author, deck: x.title, name: $("newName").value });
+    openDeck(saved);
+    await load();
+    note(`${x.list} now counts as ${saved}`);
   },
   version(el) {
     pick.version = pick.version === el.dataset.v ? ALL.version : el.dataset.v;

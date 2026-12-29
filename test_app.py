@@ -186,6 +186,38 @@ class Tests(unittest.TestCase):
         self.assertEqual(app.api("match", new)["arch"], "Alpha")
         self.assertEqual(app.api("match", a), saved)
 
+    def test_own_decks_group_by_archetype(self):
+        def play(title, main, event="Ladder"):
+            x = sample()
+            x.update(deck=title, main=main, side={}, event=event)
+            for g in x["games"]:
+                g.update(boardin={}, boardout={})
+            app.ingest([x], True, "You")
+            return x["id"]
+
+        def own():
+            return {x["id"]: x["own"] for x in app.api("state", {})["rows"]}
+
+        gears = play("Gears", {"Relic": 4, "Synth": 4, "Island": 20})
+        tuned = play("Gears", {"Relic": 1, "Odd": 9, "Island": 18})
+        other = play("Relics v2", {"Relic": 4, "Synth": 3, "Island": 21})
+        brew = play("Brew", {"Odd": 4, "Strange": 4})
+        old = play("Old", {"Relic": 4, "Synth": 4, "Island": 20, "X": 1}, "HistoricRanked")
+        self.assertEqual(own()[gears], "Gears")
+        decks = {"Artifacts": [{"relic": 4, "synth": 4}, {}], "Burn": [{"bolt": 4}, {}]}
+        app.put("standard", dict(day="2026-12-29", fetched=0, decks=decks))
+        got = own()
+        self.assertEqual([got[i] for i in (gears, tuned, other, brew, old)],
+                         ["Artifacts", "Artifacts", "Artifacts", "Brew", "Old"])
+        # Later averages don't move decks that already have an archetype.
+        app.put("standard", dict(day="2027-01-05", fetched=0, decks={
+            "Renamed": decks["Artifacts"], "Burn": decks["Burn"]}))
+        self.assertEqual(own(), got)
+        change = dict(author="You", deck="Gears", name="Mine")
+        self.assertEqual(app.api("archetype", change), "Mine")
+        self.assertEqual([own()[i] for i in (gears, tuned, other)], ["Mine", "Mine", "Artifacts"])
+        self.assertEqual(app.api("archetype", dict(change, name=" ")), "Artifacts")
+
     def test_monthly_parser(self):
         m = app.mtgdecks
         row = '<td>4 <a href="/prices/a">Card {}</a></td><td class="">75.50%</td>'

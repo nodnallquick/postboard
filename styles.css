@@ -2,14 +2,15 @@
 
    Colour carries data, not decoration. The two cards in the app icon set the
    code: teal is game 1, before sideboarding, and gold is postboard. Neither is
-   used for anything else. Win rates that carry a verdict lean green or red,
-   always beside the number. Mana colors and card art belong to the game and
+   used for anything else. Green is winning and red is losing, everywhere: match
+   and game results, win rates, and whether sideboarding helped. Mana colors and card art belong to the game and
    only appear on decks. Controls and selection use ink. Coral means a problem,
-   something destructive, or a losing record. Results never rely on colour: a
-   win is a filled tile, a loss an outlined one, and both carry a letter.
+   something destructive, or a losing record. Colour is never alone: win rates
+   show the number, games carry W or L, and in a run of matches wins stand above
+   the line and losses hang below it. Under 5 games a win rate stays neutral.
 
-   Teal/gold were checked for colour vision deficiency and 3:1 contrast on
-   --ground. Text tokens are at least 4.5:1 on every surface. */
+   Teal/gold and win/loss were checked for colour vision deficiency and 3:1
+   contrast on --ground. Text tokens are at least 4.5:1 on every surface. */
 
 @font-face {
   font-family: Archivo;
@@ -41,6 +42,8 @@
   --game1: #1fa0b1;
   --post: #cc8420;
 
+  --win: #3bb583;
+  --loss: #d9534f;
   --good-cell: #1c7355;
   --bad-cell: #93383f;
 
@@ -993,6 +996,29 @@ tfoot td {
   border-top: 1px solid var(--rule);
 }
 
+.versions h4 {
+  margin: 0;
+  font-size: inherit;
+}
+.member {
+  margin-top: var(--s4);
+  border-top: 1px solid var(--edge);
+}
+.member header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s6);
+  align-items: center;
+  padding: var(--s3) 0;
+}
+.member h3 {
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+}
+.member .actions {
+  margin: 0;
+}
+
 /* Data marks ------------------------------------------------------------ */
 
 .key::before,
@@ -1033,6 +1059,12 @@ tfoot td {
   height: 2px;
   background: var(--ink-3);
 }
+.shift .up {
+  background: var(--win);
+}
+.shift .down {
+  background: var(--loss);
+}
 .shift .mark {
   position: absolute;
   top: calc(50% - 0.3125rem);
@@ -1067,21 +1099,15 @@ tr:hover .shift .mark {
   place-items: center;
   width: 1.25rem;
   height: 1.25rem;
-  border: 1.5px solid var(--post);
   border-radius: 2px;
+  background: var(--loss);
+  color: var(--well);
   font-size: 0.6875rem;
   font-weight: 700;
   line-height: 1;
 }
 .tile.won {
-  background: var(--post);
-  color: var(--well);
-}
-.tile.first {
-  border-color: var(--game1);
-}
-.tile.first.won {
-  background: var(--game1);
+  background: var(--win);
 }
 .strip .first:not(:last-child) {
   margin-right: 5px;
@@ -1110,16 +1136,17 @@ tr:hover .shift .mark {
   gap: 2px;
   height: 2rem;
   margin-top: var(--s4);
+  background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat;
 }
 .form i {
   flex: 0 1 8px;
   height: 0.75rem;
-  border: 1.5px solid var(--ink-2);
   border-radius: 1px;
+  background: var(--loss);
   translate: 0 0.4375rem;
 }
 .form i.won {
-  background: var(--ink-2);
+  background: var(--win);
   translate: 0 -0.4375rem;
 }
 .phases h2 {
@@ -1752,10 +1779,10 @@ dialog::backdrop {
 }
 
 @media (forced-colors: active) {
-  .tile.won,
+  .tile,
   .mark,
   .key::before,
-  .form i.won,
+  .form i,
   .shift i {
     forced-color-adjust: none;
   }
