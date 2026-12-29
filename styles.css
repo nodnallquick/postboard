@@ -218,6 +218,7 @@ select {
 }
 button,
 .field input,
+.field select,
 .filter {
   min-height: var(--control);
   border: 1px solid var(--edge);
@@ -296,7 +297,8 @@ button.text:hover {
   font-size: var(--t-small);
   color: var(--ink-2);
 }
-.field input {
+.field input,
+.field select {
   width: 100%;
   padding: 0 var(--s3);
   background: var(--well);
@@ -464,8 +466,23 @@ nav a:last-child {
   display: flex;
   align-items: center;
   gap: var(--s2);
+  min-width: 0;
+}
+/* The status line gives way first, so the format and update stay readable. */
+.top nav {
+  flex: 1 0 auto;
+}
+.tracker > :not(#status) {
+  flex: none;
+}
+#updateNow {
+  white-space: nowrap;
+}
+.field option {
+  background: var(--raised);
 }
 #status {
+  min-width: 0;
   max-width: 17rem;
   overflow: hidden;
   color: var(--ink-2);
@@ -932,6 +949,7 @@ thead [aria-sort] button.sort-only::after {
   flex-wrap: wrap;
   gap: var(--s2) var(--s4);
 }
+.filter[hidden],
 .span[hidden] {
   display: none;
 }
@@ -2406,6 +2424,14 @@ dialog::backdrop {
 }
 
 @media (max-width: 45rem) {
+  .tracker {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-bottom: var(--s2);
+  }
+  #status {
+    max-width: 8rem;
+  }
   .legend-row {
     display: block;
     text-align: right;
