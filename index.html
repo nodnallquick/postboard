@@ -708,7 +708,9 @@
           state.config.folder || state.detected ||
             "C:\\Program Files\\Wizards of the Coast\\MTGA\\MTGA_Data",
         ) +
-        '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button></article><article><h2>Optional local averages</h2><p>Used when the monthly reference is unavailable. Place one Arena text list per archetype in <code>' +
+        '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button>' +
+        startupPanel() +
+        '</article><article><h2>Optional local averages</h2><p>Used when the monthly reference is unavailable. Place one Arena text list per archetype in <code>' +
         E(state.home) +
         '/References/YYYY-MM-DD_YYYY-MM-DD</code>, using inclusive UTC dates. Select the last date. Sync reviews pending matches without changing saved labels.</p><input type=date id=day value="' +
         new Date().toISOString().slice(0, 10) +
@@ -716,6 +718,32 @@
         join(state.dates) +
         '</p></article><article><h2>Import a friend’s file</h2><p>Use a consistent contributor alias. Each UUID counts once. Opposite seats remain available for review. Same-seat duplicates are skipped.</p><label>Contributor <input id=alias></label><input type=file accept=".json" id=file><p><button onclick="receive()">Import JSON</button></p></article><article><h2>Export my matches</h2><p>Includes only your own seats. Files contain UUIDs, timestamps, decklists, swaps, opponent cards, labels and results. Review before sharing.</p><label><input id=full type=checkbox> Include private hands and replay events</label><button onclick="send(false)">All personal</button> <button onclick="send(true)">My current selection</button></article></div>'
       );
+    }
+    function startupPanel() {
+      const s = state.startup;
+      if (!s.supported) return "";
+      return (
+        '<hr><label><input id=startup type=checkbox onchange="setStartup(this)"' +
+        (s.on ? " checked" : "") +
+        "> Start PostBoard when I sign in to Windows</label><p>Runs quietly in the background without opening this page. Turn this off before deleting PostBoard.exe.</p>" +
+        (s.on && s.blocked
+          ? "<p><em>Windows is blocking this. Open Windows Settings → Apps → Startup and turn on PostBoard.</em></p>"
+          : "")
+      );
+    }
+    async function setStartup(box) {
+      try {
+        state.startup = await api("startup", { on: box.checked });
+        note(
+          state.startup.on
+            ? "PostBoard will start when you sign in"
+            : "PostBoard will no longer start when you sign in",
+        );
+      } catch (e) {
+        box.checked = !box.checked;
+        throw e;
+      }
+      if (state.startup.on && state.startup.blocked) go(tab);
     }
     async function shutdown() {
       if (confirm("Stop the local watcher and server?")) {
