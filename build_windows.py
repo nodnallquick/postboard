@@ -73,6 +73,7 @@ if __name__ == "__main__":
         "--add-data", "index.html:.", "--add-data", "styles.css:.",
         "--add-data", "ui.js:.", "--add-data", "Archivo.woff2:.",
         "--add-data", "PostBoard.svg:.", "--add-data", "Archivo-OFL.txt:.",
+        "--add-data", "overlay.png:.",
         "--add-data", "build/version.txt:.", "app.py",
     ], check=True)
     smoke_test(Path("dist/PostBoard.exe").resolve())

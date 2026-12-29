@@ -654,5 +654,48 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse({"_PYI_ARCHIVE_FILE", "_MEIPASS2"} & set(env))
 
 
+class OverlayTests(unittest.TestCase):
+    def test_pictures_cover_every_scale_side_and_state(self):
+        o = app.overlay
+        rows = o.pictures((app.ROOT / "overlay.png").read_bytes())
+        for scale in o.SCALES:
+            for side in ("left", "right"):
+                for state in o.STATES:
+                    data, wide, high = o.pixels(rows, scale, side, state)
+                    self.assertEqual(len(data), wide * high * 4)
+                    middle = (high // 2 * wide + wide // 2) * 4
+                    self.assertEqual(data[middle + 3], 255)
+        x, y, wide, high = o.spot(o.SCALES[-1], "right", o.STATES[-1])
+        self.assertEqual((len(rows), len(rows[0])), (y + high, (x + wide) * 4))
+
+    def test_a_drag_lands_where_it_was_dropped_and_stays_on_screen(self):
+        o, area = app.overlay, (100, 50, 1100, 650)
+        self.assertEqual(o.place(area, "right", 1, 44, 44), (1056, 606))
+        side, y = o.dropped(area, 900, 300, 44)
+        self.assertEqual((side, o.place(area, side, y, 44, 44)), ("right", (1056, 300)))
+        self.assertEqual(o.dropped(area, 0, -500, 44), ("left", 0))
+        self.assertEqual(o.dropped(area, 0, 5000, 44), ("left", 1))
+
+    def test_display_scaling_uses_the_closest_picture(self):
+        self.assertEqual([app.overlay.nearest_scale(d) for d in (96, 120, 144, 192, 480)],
+                         [1, 1.25, 1.5, 2, 3])
+
+    def test_only_a_browser_showing_postboard_is_brought_back(self):
+        found = app.overlay.dashboard
+        self.assertTrue(found("PostBoard - Google Chrome", "chrome.exe"))
+        self.assertTrue(found("Rocks, Matchups · PostBoard — Mozilla Firefox", "firefox.exe"))
+        self.assertFalse(found("nodnallquick/postboard: PostBoard tracker - Google Chrome", "chrome.exe"))
+        self.assertFalse(found("PostBoard - Visual Studio Code", "code.exe"))
+
+    def test_the_setting_is_saved_and_keeps_the_position(self):
+        self.addCleanup(app.button.update, dict(app.overlay.DEFAULT))
+        app.button.update(side="right", y=0.5)
+        self.assertFalse(app.api("overlay", {"on": False})["on"])
+        self.assertFalse(app.api("state", {})["overlay"]["on"])
+        self.assertEqual(app.get("overlay"), dict(on=False, side="right", y=0.5))
+        with self.assertRaises(ValueError):
+            app.api("overlay", {"on": "yes"})
+
+
 if __name__ == "__main__":
     unittest.main()

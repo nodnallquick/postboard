@@ -10,6 +10,8 @@ Close the tab to keep tracking in the background. Open PostBoard from the Start 
 
 To skip reopening it after every restart, turn on **Settings & sharing → Start PostBoard when I sign in to Windows**. It is off by default, needs no administrator rights, and starts the tracker in the background without opening a browser tab. Turning it off removes the startup entry.
 
+While MTG Arena is in front, a small PostBoard button sits on the edge of its window. Click it to open the dashboard, or drag it to move it along either side. It hides when you switch to another program. Turn it off with **Settings & sharing → Show a PostBoard button over Arena**. To place itself and find an open dashboard, it looks at which windows are open. It never changes Arena.
+
 PostBoard checks this repository's GitHub releases for updates when it starts and every six hours. The check sends no player or match information. When there is a new version, an **Update** button appears at the top of the dashboard. It downloads the installer, checks it against the checksum GitHub publishes, closes PostBoard, updates it and starts it again. You can also check from **Settings & sharing → Updates**, or run a newer PostBoard-Setup.exe yourself while PostBoard is running.
 
 If you used an earlier PostBoard.exe download, run the installer once. It closes the running copy, and your history and settings stay in the original LanternArena data folder. You can then delete the old download. If starting at sign-in is on, it moves to the installed copy.

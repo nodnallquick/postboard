@@ -2239,6 +2239,11 @@ function settings() {
                 : ""
             }`
           : ""
+      }${
+        state.overlay.supported
+          ? `<label class="check"><input id="overlay" type="checkbox" data-change="overlay"${state.overlay.on ? " checked" : ""} /> Show a PostBoard button over Arena</label>
+            <p class="quiet small">Drag the button to move it along either side of the Arena window.</p>`
+          : ""
       }`,
       "One Arena account per PostBoard folder.",
     ) +
@@ -3037,6 +3042,15 @@ const changes = {
         : "PostBoard will no longer start when you sign in",
     );
     if (state.startup.on && state.startup.blocked) render();
+  },
+  async overlay(el) {
+    try {
+      state.overlay = await api("overlay", { on: el.checked });
+    } catch (e) {
+      el.checked = !el.checked;
+      throw e;
+    }
+    note(state.overlay.on ? "The button shows while Arena is in front" : "The button over Arena is off");
   },
 };
 
