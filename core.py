@@ -65,11 +65,14 @@ def rank(cards, index, first):
     return top[1], scores
 
 
-def database(folder):
-    path = max(
+def latest_database(folder):
+    return max(
         (folder / "Downloads" / "Raw").glob("Raw_CardDatabase_*.mtga"),
         key=lambda x: x.stat().st_mtime,
     )
+
+
+def database(path):
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
         return dict(
             db.execute(
