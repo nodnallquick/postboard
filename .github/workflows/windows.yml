@@ -42,12 +42,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install pyinstaller==6.16.0
+      - run: python -m pip install pyinstaller==6.16.0 truststore==0.10.5 cryptography==51.0.1
       - run: python build_windows.py $env:TAG.Substring(1)
       - name: Download the previous release
         run: gh release download --repo $env:GITHUB_REPOSITORY --pattern PostBoard.exe --dir previous
       - name: Test install, update and uninstall
         run: python check_installer.py $env:TAG.Substring(1) previous/PostBoard.exe
+      - name: Test with an expired certificate stored in Windows
+        run: python check_certificates.py dist/PostBoard.exe previous/PostBoard.exe
       - uses: actions/upload-artifact@v4
         with:
           name: PostBoard
@@ -75,13 +77,12 @@ jobs:
         run: |
           $files = 'dist/PostBoard-Setup.exe', 'dist/PostBoard.exe'
           $notes = @'
-          PostBoard now puts a small button over MTG Arena that opens your dashboard.
+          This release fixes PostBoard's downloads failing with "certificate has expired" on some PCs.
 
-          - **Where it is.** Low on the left of the Arena window, just above the friends icon. Drag it to move it along either side, and it stays where you put it.
-          - **When it shows.** Only between matches, while Arena is in front. It hides when a match starts and comes back once you're in the menus again.
-          - **Turning it off.** Use the switch in Settings & sharing, under Tracking.
+          - **What failed.** Update checks, and any card or deck download affected the same way. PostBoard could pick an expired certificate stored in Windows over the valid one a site sent.
+          - **What changed.** Windows now checks certificates for PostBoard, as it does for browsers. Sites with a bad certificate are still refused.
 
-          To know when to show, PostBoard looks at which windows are open and at the Arena log it already reads. It never changes Arena.
+          If your copy shows that error, it can't update itself. Download PostBoard-Setup.exe below and run it once.
 
           **To install or update:** run PostBoard-Setup.exe, or choose Update in PostBoard 0.4.0 or later. It closes a running PostBoard, updates it and starts it again. Your match history stays on this PC. Windows 10 or 11 x64. This build is unsigned, so Windows may show a warning. PostBoard.exe is the same app without an installer.
           '@

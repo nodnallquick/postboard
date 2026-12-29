@@ -14,6 +14,8 @@ import tempfile
 import time
 from urllib.request import Request, urlopen
 
+import truststore  # noqa: F401  The build must include it. See net.py.
+
 
 def smoke_test(exe):
     base = "http://127.0.0.1:8765"
