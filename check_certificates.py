@@ -108,7 +108,8 @@ def ask(exe, url, folder):
                 return json.load(r)
 
         try:
-            answer = post("/updates", b'{"check": true}')["latest"]
+            state = post("/updates", b'{"check": true}')
+            answer = state["latest"] or state["message"]
         except HTTPError as error:
             answer = error.read().decode()
         post("/stop", b"{}")
@@ -144,7 +145,8 @@ def main(exe, previous=None):
     assert "certificate" in answer.lower(), answer
     answer = ask(exe, "", folder)
     print("this build, real GitHub:", answer)
-    assert re.fullmatch(r"\d+\.\d+\.\d+", answer), answer
+    # A release build is newer than anything published, so it is up to date.
+    assert answer == "PostBoard is up to date." or re.fullmatch(r"\d+\.\d+\.\d+", answer), answer
 
 
 if __name__ == "__main__":
