@@ -17,15 +17,19 @@ from PIL import ImageGrab
 import overlay
 
 WINDOW = """
-import sys, tkinter
+import ctypes, sys, tkinter
 root = tkinter.Tk()
+root.withdraw()
 root.title(sys.argv[1])
 root.configure(bg=sys.argv[2])
 root.geometry("1000x640+0+0")
 root.bind("<Button>", lambda e: print("click", flush=True))
-if sys.argv[3:]:
-    root.lower()
+root.update()
+if sys.argv[3:]:  # Show it at the back, without taking focus.
+    user, frame = ctypes.windll.user32, ctypes.c_void_p(int(root.wm_frame(), 16))
+    user.SetWindowPos(frame, ctypes.c_void_p(1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
 else:
+    root.deiconify()
     root.after(300, root.focus_force)
 root.mainloop()
 """
@@ -147,7 +151,9 @@ def main(folder):
             # Another site's page about PostBoard is not the dashboard.
             decoy = window(browser, "PostBoard - Claude Code - Google Chrome", "#777777", "behind")
             started.append(decoy)
-            time.sleep(1.5)
+            until("the look-alike page", lambda: user.FindWindowW(None, "PostBoard - Claude Code - Google Chrome"))
+            time.sleep(0.5)
+            assert front() == overlay.ARENA and visible(), "The look-alike took focus"
             page.append("Decks \u00b7 PostBoard - Google Chrome")
             click()
             until("the page to come in front of Arena", lambda: front() == "chrome.exe")
