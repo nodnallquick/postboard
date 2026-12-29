@@ -682,10 +682,11 @@ class OverlayTests(unittest.TestCase):
                 return matches.playing
 
             start = b"[UnityCrossThreadLogger]Connecting to matchId x\n"
-            end = b'"stateType": "MatchGameRoomStateType_MatchCompleted"\n'
+            end = b'[UnityCrossThreadLogger]Client.SceneChange {"fromSceneName":"None","toSceneName":"Home"}\n'
             self.assertFalse(after(b"menus\n"))
             self.assertTrue(after(start))
             self.assertTrue(after(b"a game ends, sideboarding\n" * 10))
+            self.assertTrue(after(b'"stateType": "MatchGameRoomStateType_MatchCompleted"\n'))
             self.assertTrue(after(end[:30]))
             self.assertFalse(after(end[30:]))
             self.assertFalse(after(start + end))

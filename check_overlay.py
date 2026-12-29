@@ -124,7 +124,7 @@ def main(folder):
             until("the button to hide during a match", lambda: not visible())
             snap("5-match")
             with open(log, "ab") as f:
-                f.write(b'"stateType": "MatchGameRoomStateType_MatchCompleted"\n')
+                f.write(b'[UnityCrossThreadLogger]Client.SceneChange {"toSceneName":"Home"}\n')
             until("the button to return after the match", visible)
 
             settings["on"] = False

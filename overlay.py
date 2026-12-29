@@ -91,9 +91,11 @@ def dashboard(title, program):
     return program in BROWSERS and bool(re.search(r"(^|· )PostBoard( |$)", title))
 
 
-# What Arena writes to its log as a match starts, or is rejoined, and ends.
+# What Arena writes to its log as a match starts or is rejoined, and as it goes
+# back to the menus. Starting a match logs no scene change, and the match's own
+# completed marker comes while the result is still on screen.
 STARTS = (b"Connecting to matchId ", b"MatchGameRoomStateType_Playing")
-ENDS = (b"MatchGameRoomStateType_MatchCompleted",)
+ENDS = (b"Client.SceneChange ",)
 LONGEST = max(map(len, STARTS + ENDS))
 
 
