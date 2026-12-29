@@ -1,0 +1,64 @@
+name: Temporary startup check
+on:
+  push:
+    branches: [claude/project-thread-u1nt1w]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -W ignore -m unittest -v
+      - run: python -m pip install pyinstaller==6.16.0
+      - run: python build_windows.py
+      - shell: python
+        run: |
+          import json, os, re, shutil, subprocess, time, winreg
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          base = "http://127.0.0.1:8765"
+          RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
+          tmp = Path(os.environ["RUNNER_TEMP"]) / "Post Board"
+          os.environ["LANTERN_HOME"] = str(tmp / "data")
+          def entry():
+              try:
+                  with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN) as k:
+                      return winreg.QueryValueEx(k, "PostBoard")[0]
+              except FileNotFoundError:
+                  return None
+          def post(path, body={}):
+              page = urlopen(base + "/", timeout=5).read().decode()
+              token = re.search(r'"X-Lantern": "([a-f0-9]+)"', page)[1]
+              r = Request(base + path, json.dumps(body).encode(), {"Origin": base, "X-Lantern": token})
+              return json.load(urlopen(r, timeout=5))
+          def start(cmd):
+              p = subprocess.Popen(cmd)
+              for _ in range(60):
+                  try:
+                      urlopen(base + "/", timeout=2); return p
+                  except OSError:
+                      time.sleep(.5)
+              raise SystemExit("did not start")
+          def stop(p):
+              post("/stop"); assert p.wait(20) == 0
+          exes = [tmp / "old" / "PostBoard.exe", tmp / "new" / "PostBoard.exe"]
+          for e in exes:
+              e.parent.mkdir(parents=True); shutil.copy("dist/PostBoard.exe", e)
+          p = start([str(exes[0]), "--silent"])
+          assert entry() is None and post("/state")["startup"] == {"supported": True, "on": False, "blocked": False}
+          assert post("/startup", {"on": True})["on"]
+          print(entry()); assert entry() == f'"{exes[0]}" --silent'
+          assert subprocess.run(entry(), timeout=30).returncode == 0 and p.poll() is None
+          stop(p)
+          p = start(entry()); print("recorded command starts the app"); stop(p)
+          p = start([str(exes[1]), "--silent"])
+          print(entry()); assert entry() == f'"{exes[1]}" --silent'
+          assert not post("/startup", {"on": False})["on"] and entry() is None
+          stop(p); print("all startup checks passed")
