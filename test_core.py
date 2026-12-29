@@ -182,6 +182,22 @@ class Basics(LogTests):
         self.assertIn(["PlayLand", "Goblin", 2],
                       [e for f in game["frames"] for e in f["events"]])
 
+    def test_table_state(self):
+        log = Log().connect().start().offer(HAND).turn(1, FOE).foe_plays(6)
+        i = log.next_id - 1
+        def show(tapped, *more):
+            log.gre(dict(gameStateMessage=dict(gameObjects=[
+                dict(instanceId=i, grpId=6, ownerSeatId=FOE, type="GameObjectType_Card",
+                     **(dict(isTapped=True) if tapped else {})), *more],
+                zones=[dict(type="ZoneType_Stack", objectInstanceIds=[m["instanceId"] for m in more])])))
+        # Ability numbers overlap card numbers: this one is not a Bolt.
+        show(True, dict(instanceId=900, grpId=3, ownerSeatId=FOE,
+                        type="GameObjectType_Ability", objectSourceGrpId=6))
+        show(False, dict(instanceId=901, grpId=3, ownerSeatId=FOE, type="GameObjectType_Ability"))
+        frames = self.one(log.over(ME, match=ME).lines)["games"][0]["frames"]
+        self.assertEqual([(f["tapped"], f["stack"]) for f in frames if f["stack"]],
+                         [([[], [0]], ["Goblin ability"]), ([[], []], ["#3"])])
+
     def test_two_matches_in_one_file_stay_separate(self):
         a = Log().title("First").connect().play(ME, match=ME)
         b = Log().title("Second").connect().play(FOE, match=FOE)

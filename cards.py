@@ -17,18 +17,20 @@ def ident(name):
     return hashlib.sha256(name.encode()).hexdigest()[:20]
 
 
-def describe(card):
-    face = (card.get("card_faces") or [{}])[0]
+def describe(card, face=None):
+    """Details to keep. face is the side that carries the name, if not the front."""
+    face = face or (card.get("card_faces") or [{}])[0]
     images = card.get("image_uris") or face.get("image_uris") or {}
-    art = images.get("art_crop", "")
+    art, scan = images.get("art_crop", ""), images.get("normal", "")
     return dict(
         colors=card.get("colors") or face.get("colors") or [],
         cost=(card.get("mana_cost") or face.get("mana_cost") or "").split(" // ")[0],
         cmc=card.get("cmc", 0),
-        type=card.get("type_line", ""),
+        type=face.get("type_line") or card.get("type_line", ""),
         rarity=card.get("rarity", ""),
         artist=card.get("artist", ""),
         url=art if art.startswith(IMAGES) else "",
+        scan=scan if scan.startswith(IMAGES) else "",
     )
 
 
@@ -48,10 +50,10 @@ def lookup(names):
             for x in [card, *card.get("card_faces", [])]:
                 for field in ("name", "printed_name", "flavor_name"):
                     if x.get(field):
-                        known.setdefault(key(x[field]), card)
+                        known.setdefault(key(x[field]), (card, x if x is not card else None))
         for name in batch:
             if key(name) in known:
-                found[name] = describe(known[key(name)])
+                found[name] = describe(*known[key(name)])
     return found
 
 

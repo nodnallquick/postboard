@@ -201,6 +201,7 @@ def decode(mid, m, deck, player, names):
                 )
                 games.append(g)
                 ids = {}
+                tapped = set()
                 zones = {}
                 hand = []
                 turn = active = 0
@@ -234,7 +235,12 @@ def decode(mid, m, deck, player, names):
             for o in st.get("gameObjects", []):
                 if o.get("grpId") and o.get("instanceId"):
                     name = card(o["grpId"])
+                    if o.get("type") == "GameObjectType_Ability":
+                        # Ability numbers overlap card numbers, so name the source.
+                        source = names.get(o.get("objectSourceGrpId"))
+                        name = source + " ability" if source else f"#{o['grpId']}"
                     ids[o["instanceId"]] = (name, o.get("ownerSeatId"))
+                    (tapped.add if o.get("isTapped") else tapped.discard)(o["instanceId"])
                     if (
                         o.get("ownerSeatId") == 3 - me
                         and o.get("type") == "GameObjectType_Card"
@@ -278,22 +284,25 @@ def decode(mid, m, deck, player, names):
                         events.append(
                             [cat, n, 0 if not owner else 1 if owner == me else 2]
                         )
+            board = [
+                [
+                    i
+                    for (kind, _), lst in zones.items()
+                    if kind == "Battlefield"
+                    for i in lst
+                    if lookup(i)[1] == seat
+                ]
+                for seat in (me, 3 - me)
+            ]
             state = dict(
                 turn=turn,
                 active=1 if active == me else 2,
                 life=life[:],
                 hand=hand,
                 foe=len(zones.get(("Hand", 3 - me), [])),
-                board=[
-                    [
-                        lookup(i)[0]
-                        for (kind, _), lst in zones.items()
-                        if kind == "Battlefield"
-                        for i in lst
-                        if lookup(i)[1] == seat
-                    ]
-                    for seat in (me, 3 - me)
-                ],
+                board=[[lookup(i)[0] for i in side] for side in board],
+                # Positions in each side's board that are turned sideways.
+                tapped=[[n for n, i in enumerate(side) if i in tapped] for side in board],
                 stack=[
                     lookup(i)[0]
                     for (kind, _), lst in zones.items()

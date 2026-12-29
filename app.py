@@ -120,6 +120,8 @@ def validate(x):
                 and len(f["board"]) == 2
                 and type(f["events"]) == list
             )
+            for a in f.get("tapped", []):
+                require(type(a) == list and len(a) <= 1000 and all(type(i) == int for i in a))
             for a in [f["hand"], f["stack"], *f["board"]]:
                 strings(a)
             for action, name, owner in f["events"]:
@@ -329,21 +331,22 @@ def card_details(names):
                 )
             known |= found
     return {
-        n: {k: v for k, v in known[n].items() if k != "url"}
-        | dict(art=cards.ident(n) if known[n]["url"] else "")
+        n: {k: v for k, v in known[n].items() if k not in ("url", "scan")}
+        | dict(art=cards.ident(n) if known[n]["url"] else "",
+               scan=cards.ident(n) if known[n].get("scan") else "")
         for n in names if known[n]
     }
 
 
-def card_art(ident):
-    """A card's picture, downloaded once and then kept in the data folder."""
+def card_art(ident, field="url"):
+    """A card's art, or its whole face with field="scan". Kept once downloaded."""
     with conn() as c:
         row = c.execute("select body from cards where id=?", (ident,)).fetchone()
     if not row or not json.loads(row[0]):
         raise ValueError("Unknown card")
-    path = HOME / "Art" / (ident + ".jpg")
+    path = HOME / "Art" / (ident + ("-card" if field == "scan" else "") + ".jpg")
     if not path.exists():
-        data = cards.picture(json.loads(row[0])["url"])
+        data = cards.picture(json.loads(row[0]).get(field, ""))
         path.parent.mkdir(exist_ok=True)
         part = path.with_suffix(f".{threading.get_ident()}.part")
         part.write_bytes(data)
@@ -642,9 +645,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.respond(
                 (ROOT / self.path[1:]).read_bytes(), ASSETS[self.path]
             )
-        if self.path.startswith("/art/"):
+        if self.path.startswith(("/art/", "/card/")):
+            kind, ident = self.path[1:].split("/", 1)
             try:
-                picture = card_art(self.path[5:])
+                picture = card_art(ident, "scan" if kind == "card" else "url")
             except Exception:  # Offline or unknown: the page shows the card without art.
                 return self.send_error(404)
             return self.respond(picture, "image/jpeg", cache="max-age=604800")

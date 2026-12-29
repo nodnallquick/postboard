@@ -1236,12 +1236,9 @@ tbody th.swaps {
   white-space: normal;
 }
 
-.pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(30rem, 100%), 1fr));
-  gap: var(--s8) var(--s12);
+.sizes {
+  max-width: 46rem;
 }
-
 /* Settings and setup ---------------------------------------------------- */
 
 .thin {
@@ -1342,9 +1339,9 @@ dialog::backdrop {
   justify-items: stretch;
 }
 .review {
-  width: min(76rem, calc(100vw - 3rem));
+  width: min(92rem, calc(100vw - 3rem));
   max-width: none;
-  height: calc(100dvh - 3rem);
+  height: calc(100dvh - 2rem);
   max-height: none;
   overflow-y: auto;
 }
@@ -1386,18 +1383,17 @@ dialog::backdrop {
 }
 .game {
   display: grid;
-  grid-template-columns: 19rem minmax(0, 1fr);
-  gap: var(--s6) var(--s8);
-  margin-top: var(--s4);
-}
-.game > div > section + section {
+  gap: var(--s6);
   margin-top: var(--s6);
+}
+.game section:empty {
+  display: none;
 }
 .game h3 {
   margin-bottom: var(--s2);
 }
 .game .swap {
-  gap: var(--s4);
+  gap: var(--s4) var(--s8);
   margin: 0;
 }
 .game .swap li {
@@ -1423,56 +1419,293 @@ dialog::backdrop {
   color: var(--ink-2);
   font-weight: 500;
 }
-.card.live {
-  border-color: var(--ink);
-}
-.offer + .offer {
-  margin-top: var(--s3);
-}
-.offer p {
-  color: var(--ink-2);
-  font-size: var(--t-small);
-  margin-bottom: var(--s1);
-}
 
-/* Replay: the table as you sat at it, opponent on the far side. */
-.table {
+/* Replay: the table as you sat at it, opponent on the far side, creatures at the
+   front. In play a card shows its name and art, as Arena does. In hand it is whole. */
+.replay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17rem;
+  gap: var(--s4);
+  margin-top: var(--s4);
+}
+.stage {
+  --w: clamp(4.25rem, min(11dvh, 9vw), 9rem);
+  --h: calc(var(--w) * 0.78);
+  position: relative;
+  overflow: hidden;
   border-radius: var(--r-panel);
   background: var(--well);
 }
-.side {
+.half {
+  position: relative;
   display: grid;
-  grid-template-columns: 5.5rem 1fr;
-  gap: var(--s4);
-  min-height: 7rem;
-  padding: var(--s4);
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
 }
-.side dt,
-.side dd + dt {
+.half.active {
+  background: var(--ground);
+  box-shadow: inset 3px 0 var(--ink);
+}
+.half.foe {
+  padding-top: 0;
+}
+.row,
+.hand,
+.back-row,
+.spread,
+.onstack {
+  display: flex;
+  gap: var(--s2);
+  min-width: 0;
+}
+.back-row {
+  justify-content: space-between;
+  gap: var(--s6);
+  min-height: var(--h);
+}
+.row.front {
+  justify-content: center;
+  min-height: var(--h);
+}
+/* A crowded row overlaps its cards instead of shrinking them. */
+.spot {
+  flex: 0 1 calc(var(--w) + var(--more) * 0.875rem);
+  min-width: 0.75rem;
+}
+.spot:last-child {
+  flex-shrink: 0;
+}
+.spot button {
+  position: relative;
+  display: block;
+  width: calc(var(--w) + var(--more) * 0.875rem);
+  height: var(--h);
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--w) * 0.05);
+  background: none;
+  text-align: left;
+  cursor: default;
+}
+.face {
+  position: absolute;
+  top: 0;
+  left: calc(var(--k) * 0.875rem);
+  width: var(--w);
+  height: var(--h);
+  overflow: hidden;
+  border-radius: calc(var(--w) * 0.05);
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px var(--well),
+    0 2px 6px rgb(4 8 18 / 0.5);
+}
+.face span {
+  position: absolute;
+  inset: 0;
+  padding: var(--s1);
+  font-size: 0.6875rem;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.face img {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.live .face {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 4px 14px rgb(4 8 18 / 0.7);
+  animation: land var(--settle) var(--ease);
+}
+@keyframes land {
+  from {
+    translate: 0 -0.75rem;
+    opacity: 0.3;
+  }
+}
+.tapped .face {
+  rotate: 8deg;
+  filter: brightness(0.65);
+}
+.spot .n,
+.spot .tag {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 1.25rem;
+  padding: 0 var(--s1);
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--well);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-align: center;
+}
+.spot .tag {
+  right: auto;
+  left: 0;
+}
+
+/* Whole cards: your hand, and the lists under the replay. */
+.hand,
+.spread {
+  --h: calc(var(--w) * 1.394);
+}
+.half .hand {
+  --w: clamp(4rem, min(10.5dvh, 9vw), 8.25rem);
+  justify-content: center;
+  min-height: var(--h);
+  padding: 0 7rem;
+}
+.spread {
+  --w: 7.5rem;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+.half .backs {
+  min-height: 0;
+  height: 2.25rem;
+  gap: var(--s1);
+}
+.backs i {
+  flex: 0 1 calc(var(--w) * 0.6);
+  border: 2px solid var(--edge);
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+  background: repeating-linear-gradient(45deg, var(--raised) 0 4px, var(--hover) 4px 8px);
+}
+.seat {
+  position: absolute;
+  left: var(--s3);
+  bottom: var(--s3);
+  z-index: 1;
+  min-width: 5rem;
   color: var(--ink-2);
   font-size: var(--t-small);
 }
-.side .life {
-  font-size: 1.75rem;
+.foe .seat {
+  top: var(--s2);
+  bottom: auto;
+}
+.seat > span {
+  display: block;
+}
+.seat b {
+  color: var(--ink);
+  font-size: 2.25rem;
   font-weight: 650;
   font-stretch: 118%;
-  line-height: 1.1;
+  line-height: 1;
 }
-.middle {
-  min-height: 4.75rem;
-  padding: var(--s2) var(--s4);
+.foe .seat {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+.foe .seat b {
+  font-size: 1.5rem;
+}
+.seat i {
+  margin-left: var(--s1);
+  font-size: var(--t-lead);
+  font-style: normal;
+  font-weight: 700;
+}
+.call {
+  display: grid;
+  align-content: center;
+  max-width: none;
+  min-height: 2.25rem;
+  padding: var(--s1) var(--s3);
   border-block: 1px solid var(--rule);
+  text-align: center;
 }
-.held {
-  padding: var(--s3) var(--s4);
-  min-height: 5.5rem;
+.onstack {
+  position: absolute;
+  top: 50%;
+  right: var(--s3);
+  z-index: 2;
+  flex-direction: column;
+  padding: var(--s2);
+  border-radius: var(--r-panel);
+  background: var(--raised);
+  box-shadow: var(--float);
+  translate: 0 -50%;
+}
+.onstack .spot {
+  flex: none;
+}
+.replay aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* The log follows the table's height and scrolls inside it. */
+  contain: size;
+}
+.log {
+  flex: 1;
+  margin: var(--s2) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
   border-top: 1px solid var(--rule);
 }
-.held p,
-.middle .label {
+.log button {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: var(--s1) var(--s2);
+  border: 0;
+  border-radius: 0;
+  background: none;
   color: var(--ink-2);
   font-size: var(--t-small);
-  margin-bottom: var(--s1);
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+.log b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.log .turn button {
+  margin-top: var(--s2);
+  color: var(--ink);
+  font-weight: 600;
+}
+.log button:hover {
+  background: var(--raised);
+}
+.log [aria-current] {
+  background: var(--hover);
+  box-shadow: inset 3px 0 var(--ink);
+}
+.zoom {
+  position: fixed;
+  top: 50%;
+  right: 3rem;
+  z-index: 3;
+  width: min(20rem, 60vw);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.zoom.left {
+  right: auto;
+  left: 3rem;
+}
+.zoom img {
+  display: block;
+  width: 100%;
+  border-radius: 4.75% / 3.5%;
+  box-shadow: var(--float);
 }
 .transport {
   display: flex;
@@ -1498,7 +1731,7 @@ dialog::backdrop {
 .scrub svg {
   display: block;
   width: calc(100% - 16px);
-  height: 3.5rem;
+  height: 2.25rem;
   margin: 0 8px;
   overflow: visible;
   stroke-width: 2;
@@ -1514,8 +1747,11 @@ dialog::backdrop {
   stroke-linecap: butt;
 }
 .scrub line {
-  stroke: var(--edge);
+  stroke: var(--rule);
   stroke-width: 1;
+}
+.scrub #now {
+  stroke: var(--ink);
 }
 .scrub input {
   display: block;
@@ -1594,10 +1830,15 @@ dialog::backdrop {
   .filters {
     margin-left: 0;
   }
+  .replay aside {
+    contain: none;
+  }
+  .log {
+    max-height: 14rem;
+  }
   .lead,
-  .pair,
   .guide,
-  .game {
+  .replay {
     grid-template-columns: minmax(0, 1fr);
   }
   .setting {
@@ -1754,10 +1995,28 @@ dialog::backdrop {
   .plan .swap {
     gap: var(--s4);
   }
-  .side {
-    grid-template-columns: 4rem 1fr;
+  .half {
+    padding-inline: var(--s2);
+  }
+  .half .hand {
+    padding: 0 0 0 3.5rem;
+  }
+  .half .backs {
+    padding-left: 8rem;
+  }
+  .seat {
+    left: var(--s2);
+    min-width: 0;
+  }
+  .back-row {
     gap: var(--s3);
-    padding: var(--s3);
+  }
+  .onstack {
+    right: var(--s2);
+  }
+  .spread {
+    --w: 5.5rem;
+    gap: var(--s2);
   }
 }
 

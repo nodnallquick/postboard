@@ -487,6 +487,16 @@ class CardTests(unittest.TestCase):
         self.assertEqual((first["Made Up"]["cost"], first["Made Up"]["colors"]), ("{1}{U}", ["U"]))
         self.assertNotIn("url", first["Made Up"])
 
+    def test_a_name_on_the_back_keeps_its_own_side(self):
+        side = lambda name, kind: dict(name=name, type_line=kind, image_uris=dict(
+            normal=app.cards.IMAGES + kind + ".jpg"))
+        card = dict(name="Day // Night", card_faces=[side("Day", "Saga"), side("Night", "Creature")])
+        with self.answer(card):
+            got = app.cards.lookup(["Day", "Night"])
+        self.assertEqual({n: (c["type"], c["scan"][-12:]) for n, c in got.items()},
+                         {"Day": ("Saga", got["Day"]["scan"][-12:]), "Night": ("Creature", "Creature.jpg")})
+        self.assertTrue(got["Day"]["scan"].endswith("Saga.jpg"))
+
     def test_art_is_kept_and_only_from_scryfall(self):
         with self.answer(self.CARD | dict(name="Pictured")):
             art = app.card_details(["Pictured"])["Pictured"]["art"]

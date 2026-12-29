@@ -47,7 +47,7 @@ The first assigned labels and evidence are saved per seat. Sync never rewrites t
 
 ## Card art
 
-PostBoard gets card art, colors and mana costs from [Scryfall](https://scryfall.com). It sends only the names of cards in recorded decks, asks once per card, and keeps the results in the data folder. Without a connection the dashboard works the same, minus the art.
+PostBoard gets card pictures, colors and mana costs from [Scryfall](https://scryfall.com). It sends only the names of cards in recorded decks and in the replays you open, asks once per card, and keeps the results in the data folder. Without a connection the dashboard works the same, minus the art.
 
 ## Sharing
 
@@ -57,4 +57,4 @@ A match UUID and seat identify one perspective. Shared views can be switched dur
 
 ## Limits
 
-Tested with the supplied Standard BO3 log format. Other queues, client versions, disconnects, incomplete logs, draws and unusual deck formats may have missing or misidentified data. Deck titles are inferred from preceding summaries. Versions are grouped by exact main and side counts. Replay reconstructs logged state changes, not Arena rules or animations. It groups the battlefield by owner, not controller. Hidden choices, some tokens, attacks, targets and abilities may be missing. Mulligan offers use observed hand changes. This release does not perform automated strategic reviews. See HANDOFF.md.
+Tested with the supplied Standard BO3 log format. Other queues, client versions, disconnects, incomplete logs, draws and unusual deck formats may have missing or misidentified data. Deck titles are inferred from preceding summaries. Versions are grouped by exact main and side counts. Replay reconstructs logged state changes, not Arena rules or animations. It groups the battlefield by owner, not controller. Tapped cards are recorded for matches saved from this version on. Hidden choices, some tokens, attacks, targets and abilities may be missing. Mulligan offers use observed hand changes. This release does not perform automated strategic reviews. See HANDOFF.md.

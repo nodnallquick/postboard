@@ -143,20 +143,27 @@ const filtered = () =>
 // Colors, costs and art fill in once known. Without them the page still works.
 let asking = false;
 async function loadCards() {
-  const names = distinct(
+  const got = await learn(
     groups(state.rows, (x) => x.list).flatMap(([, a]) => {
       const x = newest(a);
       return [...Object.keys(x.main), ...Object.keys(x.side)];
     }),
-  ).filter((n) => !(n in info));
-  if (!names.length || asking) return;
+  );
+  if (got && tab !== "settings" && !$("dlg").open) render();
+}
+async function learn(cards) {
+  const names = distinct(cards)
+    .filter((n) => !(n in info) && !/^[#?]/.test(n))
+    .slice(0, 1000);
+  if (!names.length || asking) return false;
   asking = true;
   try {
-    const got = await api("cards", { names: names.slice(0, 1000) });
-    for (const n of names.slice(0, 1000)) info[n] = got[n] || null;
-    if (tab !== "settings" && !$("dlg").open) render();
+    const got = await api("cards", { names });
+    for (const n of names) info[n] = got[n] || null;
+    return true;
   } catch {
     // Offline or refused: the next refresh asks again.
+    return false;
   } finally {
     asking = false;
   }
@@ -296,14 +303,14 @@ const day = (iso) => {
   });
 };
 
-function cards(list, live = []) {
+function cards(list) {
   if (!list.length) return '<span class="quiet">None</span>';
   const n = new Map();
   for (const c of list) n.set(c, (n.get(c) || 0) + 1);
   return `<ul class="cards">${[...n]
     .map(
       ([c, k]) =>
-        `<li class="card${live.includes(c) ? " live" : ""}">${E(c)}${k > 1 ? ` <b>×${k}</b>` : ""}</li>`,
+        `<li class="card">${E(c)}${k > 1 ? ` <b>×${k}</b>` : ""}</li>`,
     )
     .join("")}</ul>`;
 }
@@ -1068,21 +1075,7 @@ function hands() {
   const kept = games(pool).filter((g) => g.kept.length);
   if (!kept.length)
     return `<div class="empty"><h2>No opening hands recorded</h2><p>Files from friends leave hands out unless they choose to include them.</p></div>`;
-  const byHand = (id, label, first, key) =>
-      `<div>${table({
-        id,
-        label,
-        rows: groups(kept, key),
-        sort: { col: 0, asc: id === "mulligans" },
-        cols: [
-          { label: first, sort: ([k]) => k, asc: id === "mulligans", html: ([k]) => k },
-          { label: "Games", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length },
-          rateCol("Wins", ([, a]) => a),
-          rateCol("Play", ([, a]) => onPlay(a)),
-          rateCol("Draw", ([, a]) => onDraw(a)),
-        ],
-      })}</div>`,
-    by = new Map(),
+  const by = new Map(),
     total = [kept.length, wins(kept)],
     tally = (n, w) => ({ length: n, w });
   for (const g of kept) {
@@ -1116,12 +1109,25 @@ function hands() {
     },
     q = search.trim().toLocaleLowerCase(),
     rows = [...by.values()].filter((r) => r.c.toLocaleLowerCase().includes(q));
-  return `<div class="pair">${byHand("sizes", "Results by cards kept", "Cards kept", (g) => g.kept.length)}${byHand(
-    "mulligans",
-    "Results by mulligans",
-    "Mulligans",
-    (g) => g.offers.length - 1,
-  )}</div>
+  return `<div class="sizes">${table({
+    id: "sizes",
+    label: "Results by opening hand size",
+    rows: groups(kept, (g) => g.kept.length),
+    sort: { col: 0, asc: false },
+    cols: [
+      {
+        label: "Kept",
+        sort: ([k]) => k,
+        // Each mulligan costs a card, so the size already says how many there were.
+        html: ([k, a]) =>
+          `${plural(k, "card")}<span class="quiet">, ${a[0].offers.length > 1 ? plural(a[0].offers.length - 1, "mulligan") : "no mulligan"}</span>`,
+      },
+      { label: "Games", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length },
+      rateCol("Wins", ([, a]) => a),
+      rateCol("On the play", ([, a]) => onPlay(a)),
+      rateCol("On the draw", ([, a]) => onDraw(a)),
+    ],
+  })}</div>
   <div class="block"><div class="head"><h2>Cards in the hands you kept</h2>
     <label class="filter"><span>Find</span><input id="search" type="search" data-input="search" value="${E(search)}" placeholder="Card name" autocomplete="off" /></label></div>
   ${
@@ -1471,122 +1477,297 @@ async function rename(assign) {
   note("Opponent's deck saved as " + saved);
 }
 
-const VERBS = {
-  CastSpell: "cast",
-  PlayLand: "played",
-  Resolve: "resolved",
-  Draw: "drawn",
-  Discard: "discarded",
-  Destroy: "destroyed",
-  Exile: "exiled",
-  Countered: "countered",
-  Sacrifice: "sacrificed",
-  Mill: "milled",
-  Return: "returned",
-  SBA_Damage: "died to damage",
-  SBA_ZeroToughness: "died with no toughness",
-  SBA_LegendRule: "lost to the legend rule",
-};
-// Arena names the card's owner, not who caused the event.
-const eventText = ([action, card, owner]) =>
-  `${owner === 1 ? "Your " : owner === 2 ? "Opponent's " : ""}<b>${E(card)}</b> ${E(
-    VERBS[action] ||
-      action.replace(/^SBA_/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase(),
-  )}`;
+/* Replay ---------------------------------------------------------------- */
+
+// What the card's owner did, and what happened to a card whoever caused it.
+const DID = {
+    CastSpell: "cast",
+    PlayLand: "played",
+    Draw: "drew",
+    Discard: "discarded",
+    Mill: "milled",
+    Sacrifice: "sacrificed",
+    Surveil: "surveilled",
+    Warp: "warped in",
+  },
+  BEFELL = {
+    Resolve: "resolved",
+    Destroy: "was destroyed",
+    Exile: "was exiled",
+    Countered: "was countered",
+    Return: "was returned",
+    Put: "was moved by an effect",
+    SBA_Damage: "died to damage",
+    SBA_Deathtouch: "died to deathtouch",
+    SBA_ZeroToughness: "died with no toughness",
+    SBA_ZeroLoyalty: "ran out of loyalty",
+    SBA_LegendRule: "was lost to the legend rule",
+    SBA_UnattachedAura: "fell off",
+  };
+function eventText([action, card, owner], n = 1) {
+  const hidden = /^[#?]/.test(card),
+    many = n > 1 ? ` ×${n}` : "";
+  // Only the opponent's draws are hidden from this seat.
+  if (hidden)
+    return action === "Draw" ? `Opponent drew ${n > 1 ? n + " cards" : "a card"}` : "";
+  return owner && DID[action]
+    ? `${owner === 1 ? "You" : "Opponent"} ${DID[action]} <b>${E(card)}</b>${many}`
+    : `<b>${E(card)}</b>${many} ${E(
+        BEFELL[action] || action.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase(),
+      )}`;
+}
+
+// The game as steps worth looking at. Arena also logs moments where nothing visible changes.
+function steps(frames) {
+  const cast = new Set(),
+    out = [];
+  for (const f of frames) {
+    for (const [action, c] of f.events) if (action === "CastSpell" || action === "Warp") cast.add(c);
+    for (const c of cast) if (!f.stack.includes(c)) cast.delete(c);
+    // Older recordings gave abilities another card's name, so only trust spells that were cast.
+    const stack = f.stack.map((c) =>
+        cast.has(c) ? { c } : { c: (c.match(/^(.*) ability$/) || [])[1] || "", ability: true },
+      ),
+      last = out.at(-1),
+      look = JSON.stringify([f.turn, f.active, f.life, f.hand, f.foe, f.board]);
+    if (last && !f.events.length && look === last.look) {
+      if (f.tapped) last.tapped = f.tapped;
+      continue;
+    }
+    if (!last && !f.hand.length && !f.events.length && frames.length > 1) continue;
+    const said = groups(f.events, (e) => JSON.stringify(e))
+        .map(([, a]) => eventText(a[0], a.length))
+        .filter(Boolean),
+      swing = last ? f.life.map((v, i) => v - last.life[i]) : [0, 0];
+    swing.forEach((d, i) => {
+      if (d) said.push(`${i ? "Opponent" : "You"} ${d < 0 ? "lost" : "gained"} ${Math.abs(d)} life`);
+    });
+    if (!said.length && last) {
+      const fresh = f.board.flatMap((b, i) => extra(b, last.board[i]));
+      if (fresh.length) said.push("Now in play: " + distinct(fresh).map(E).join(", "));
+    }
+    // The cast is already listed, so a plain "resolved" adds nothing to the log.
+    out.push({ ...f, stack, look, swing, said, log: said.filter((t) => !t.endsWith("</b> resolved")) });
+  }
+  return out;
+}
+// Cards in a that b doesn't have as many of.
+function extra(a, b) {
+  const left = [...b];
+  return a.filter((c) => {
+    const i = left.indexOf(c);
+    if (i >= 0) left.splice(i, 1);
+    return i < 0;
+  });
+}
+
+const scan = (c) => (info[c]?.scan ? `/card/${info[c].scan}` : ""),
+  // One spot on the table. Copies of a card lie on each other, as they would in play.
+  spot = (c, { n = 1, live, tapped, tag } = {}) =>
+    `<li class="spot${live ? " live" : ""}${tapped ? " tapped" : ""}" style="--more:${Math.min(n, 4) - 1}"><button data-card="${E(c)}" aria-label="${E((c || "Unknown card") + (n > 1 ? `, ${n} copies` : "") + (tapped ? ", tapped" : ""))}">${Array.from(
+      { length: Math.min(n, 4) },
+      (_, k) =>
+        `<span class="face" style="--k:${k}"><span>${E(c || tag)}</span>${scan(c) ? `<img src="${scan(c)}" alt="" />` : ""}</span>`,
+    ).join("")}${n > 1 ? `<b class="n">${n}</b>` : ""}${tag ? `<b class="tag">${tag}</b>` : ""}</button></li>`,
+  spread = (list, live = []) =>
+    list.length
+      ? `<ul class="spread">${groups(list, (c) => c)
+          .map(([c, a]) => spot(c, { n: a.length, live: live.includes(c) }))
+          .join("")}</ul>`
+      : '<p class="quiet">None</p>',
+  // Tokens Scryfall can't place are nearly always creatures, apart from these.
+  THING = /^(Treasure|Clue|Food|Blood|Map|Gold|Junk|Powerstone|Lander|Mutagen)$/,
+  rowOf = (c) => {
+    const type = info[c]?.type.split(" // ")[0] || (THING.test(c) ? "Artifact" : "Creature");
+    return type.includes("Creature") ? "front" : type.includes("Land") ? "land" : "rest";
+  };
 
 function lifeChart(frames) {
   const n = Math.max(1, frames.length - 1),
     top = Math.max(20, ...frames.flatMap((f) => f.life)),
     y = (v) => (100 - (100 * Math.max(0, v)) / top).toFixed(1),
     path = (who) =>
-      frames.map((f, i) => (i ? `H${i}V${y(f.life[who])}` : `M0 ${y(f.life[who])}`)).join("");
-  return `<svg viewBox="0 0 ${n} 100" preserveAspectRatio="none" role="img" aria-label="Life totals through the game"><line id="now" y1="0" y2="100" x1="0" x2="0" /><path class="foe" d="${path(1)}" /><path d="${path(0)}" /></svg>`;
+      frames.map((f, i) => (i ? `H${i}V${y(f.life[who])}` : `M0 ${y(f.life[who])}`)).join(""),
+    turns = frames.flatMap((f, i) => (i && f.turn !== frames[i - 1].turn ? [i] : []));
+  return `<svg viewBox="0 0 ${n} 100" preserveAspectRatio="none" role="img" aria-label="Life totals through the game">${turns
+    .map((i) => `<line x1="${i}" x2="${i}" y1="0" y2="100" />`)
+    .join("")}<path class="foe" d="${path(1)}" /><path d="${path(0)}" /><line id="now" y1="0" y2="100" x1="0" x2="0" /></svg>`;
 }
 
 function showGame(n) {
   clearInterval(clock);
   const g = current.games[n],
-    frames = g.frames;
+    frames = steps(g.frames),
+    names = distinct([
+      ...g.seen,
+      ...g.kept,
+      ...g.offers.flat(),
+      ...frames.flatMap((f) => [...f.hand, ...f.board.flat(), ...f.stack.map((s) => s.c)]),
+    ]).filter(Boolean);
   document
     .querySelectorAll("[data-act=game]")
     .forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.n === n)));
-  const swapped = Object.keys(g.boardin).length + Object.keys(g.boardout).length,
-    offers = g.offers.length ? g.offers : [];
-  $("game").innerHTML = `<div class="game"><div>
-      ${n ? `<section><h3 class="sr">Sideboarding</h3>${swapped ? swap(g) : '<p class="quiet">No sideboard changes.</p>'}</section>` : ""}
-      ${
-        g.kept.length
-          ? `<section><h3>Opening hand</h3>${offers
-              .slice(0, -1)
-              .map((a, i) => `<div class="offer"><p>${i ? "Mulligan " + i : "First seven"}, sent back</p>${cards(a)}</div>`)
-              .join("")}<div class="offer"><p>Kept ${g.kept.length}</p>${cards(g.kept)}</div></section>`
-          : ""
-      }
-      <section><h3>Cards the opponent showed</h3>${cards(g.seen)}</section></div>
-    <div>${
-      frames.length
-        ? `<div id="table" class="table"></div>
+  const swapped = Object.keys(g.boardin).length + Object.keys(g.boardout).length;
+  $("game").innerHTML = `${
+    frames.length
+      ? `<div class="replay"><div class="play">
+        <div id="table" class="stage"></div>
         <div class="scrub">${lifeChart(frames)}
           <input type="range" id="slider" min="0" max="${frames.length - 1}" value="0" aria-label="Position in the game" /></div>
-        <div class="legend" aria-hidden="true"><span>Your life</span><span class="foe">Opponent's life</span></div>
         <div class="transport"><button id="prev" class="icon" aria-label="Previous step" title="Previous step">${icon("prev")}</button><button id="play">Play</button><button id="next" class="icon" aria-label="Next step" title="Next step">${icon("next")}</button>
-          <label class="filter"><span>Turn</span><select id="turn">${distinct(frames.map((f) => f.turn))
-            .map((t) => `<option value="${frames.findIndex((f) => f.turn === t)}">${Number(t)}</option>`)
-            .join("")}</select></label><span id="frame"></span></div>
-        <p class="note">Rebuilt from what your seat could see. Permanents sit with their owner, and some hidden steps are missing.</p>`
-        : `<div class="empty"><h3>No replay for this game</h3><p class="quiet">Shared files leave out hands and replays unless your friend includes them.</p></div>`
-    }</div></div>`;
+          <span id="frame"></span>
+          <div class="legend" aria-hidden="true"><span>Your life</span><span class="foe">Opponent's life</span></div></div></div>
+        <aside><h3>Play by play</h3><ol id="log" class="log" tabindex="0" aria-label="Play by play">${frames
+          .map((f, i) => {
+            const turn = f.turn !== frames[i - 1]?.turn;
+            return `${
+              turn
+                ? `<li class="turn"><button data-step="${i}">${f.turn ? `Turn ${f.turn}, ${f.active === 1 ? "you" : "opponent"}` : "Opening hands"}</button></li>`
+                : ""
+            }${f.log.length ? `<li><button data-step="${i}">${f.log.join("<br />")}</button></li>` : ""}`;
+          })
+          .join("")}</ol></aside></div>
+        <p class="note">Rebuilt from what your seat could see. Cards sit with their owner, even when the other player controls them. Point at a card to read it.</p>`
+      : `<div class="empty"><h3>No replay for this game</h3><p class="quiet">Shared files leave out hands and replays unless your friend includes them.</p></div>`
+  }<div class="game">
+      ${n ? `<section><h3>Sideboarding</h3>${swapped ? swap(g) : '<p class="quiet">No sideboard changes.</p>'}</section>` : ""}
+      <section id="opening"></section>
+      <section id="shown"></section></div>
+    <div id="zoom" class="zoom" hidden></div>`;
+  const extras = () => {
+    $("opening").innerHTML = g.kept.length
+      ? `<h3>Opening hand</h3>${g.offers
+          .slice(0, -1)
+          .map((a, i) => `<p class="quiet">${i ? "Mulligan " + i : "First seven"}, sent back</p>${spread(a)}`)
+          .join("")}${g.offers.length > 1 ? `<p class="quiet">Kept ${g.kept.length}</p>` : ""}${spread(g.kept)}`
+      : "";
+    $("shown").innerHTML = `<h3>Cards the opponent showed</h3>${spread(g.seen)}`;
+  };
+  let paint = () => {};
+  extras();
+  learn(names).then((got) => {
+    if (!$("table") && !$("shown")) return;
+    // Fetch the pictures now, so cards don't pop in while it plays.
+    for (const c of names) if (scan(c)) new Image().src = scan(c);
+    if (got && current.games[n] === g) {
+      extras();
+      paint();
+    }
+  });
   if (!frames.length) return;
   const s = $("slider"),
-    turn = $("turn"),
     b = $("play"),
+    log = $("log"),
+    // Permanents keep their place: first to arrive stays leftmost.
+    place = new Map(),
     stop = () => {
       clearInterval(clock);
       b.textContent = "Play";
-    },
-    paint = () => {
-      const i = +s.value,
-        f = frames[i],
-        live = f.events.map((e) => e[1]),
-        side = (who, name, hand) =>
-          `<div class="side"><dl><dt>${name}</dt><dd class="life">${E(f.life[who])}<span class="sr"> life</span></dd>${
-            hand === null ? "" : `<dd class="quiet small">${E(hand)} in hand</dd>`
-          }</dl><div>${cards(f.board[who], live)}</div></div>`;
-      turn.value = frames.findIndex((z) => z.turn === f.turn);
-      s.setAttribute("aria-valuetext", `Turn ${f.turn}, step ${i + 1} of ${frames.length}`);
-      $("now").setAttribute("x1", i);
-      $("now").setAttribute("x2", i);
-      $("frame").textContent = `${f.active === 1 ? "Your" : "Opponent's"} turn, step ${i + 1} of ${frames.length}`;
-      $("table").innerHTML = `${side(1, "Opponent", f.foe)}
-        <div class="middle"><p>${f.events.map(eventText).join(". ") || '<span class="quiet">No visible action</span>'}</p>${
-          f.stack.length ? `<span class="label">On the stack</span>${cards(f.stack, live)}` : ""
-        }</div>
-        ${side(0, "You", null)}
-        <div class="held"><p>Your hand, ${plural(f.hand.length, "card")}</p>${cards(f.hand, live)}</div>`;
-      $("prev").disabled = i === 0;
-      $("next").disabled = i === frames.length - 1;
-      if (i === frames.length - 1) stop();
-    },
-    step = (by) => {
-      s.value = +s.value + by;
-      paint();
     };
-  turn.onchange = () => {
-    s.value = turn.value;
+  for (const f of frames) for (const c of [...f.board[0], ...f.board[1]]) if (!place.has(c)) place.set(c, place.size);
+  const permanents = (f, who, live) => {
+    const all = f.board[who].map((c, i) => ({ c, tapped: !!f.tapped?.[who].includes(i) })),
+      row = (kind) =>
+        `<ul class="row ${kind}">${groups(
+          all.filter((p) => rowOf(p.c) === kind).sort((p, q) => place.get(p.c) - place.get(q.c) || p.tapped - q.tapped),
+          (p) => p.c + p.tapped,
+        )
+          .map(([, a]) => spot(a[0].c, { n: a.length, live: live.includes(a[0].c), tapped: a[0].tapped }))
+          .join("")}</ul>`,
+      back = `<div class="back-row">${row("land")}${row("rest")}</div>`;
+    return who ? back + row("front") : row("front") + back;
+  };
+  paint = () => {
+    const i = +s.value,
+      f = frames[i],
+      live = f.events.map((e) => e[1]),
+      seat = (who, name) =>
+        `<div class="seat${f.active === who + 1 ? " active" : ""}"><span>${name}</span><b>${E(f.life[who])}<span class="sr"> life</span></b>${
+          f.swing[who]
+            ? `<i class="${f.swing[who] < 0 ? "bad" : "good"}">${f.swing[who] < 0 ? "−" : "+"}${Math.abs(f.swing[who])}</i>`
+            : ""
+        }</div>`;
+    s.setAttribute("aria-valuetext", `Turn ${f.turn}, step ${i + 1} of ${frames.length}`);
+    $("now").setAttribute("x1", i);
+    $("now").setAttribute("x2", i);
+    $("frame").textContent = `${f.turn ? `Turn ${f.turn}, ${f.active === 1 ? "yours" : "opponent's"}` : "Opening hands"}. Step ${i + 1} of ${frames.length}`;
+    $("table").innerHTML = `<div class="half foe${f.active === 2 ? " active" : ""}">${seat(1, "Opponent")}
+        <div class="hand backs" role="img" aria-label="${plural(f.foe, "card")} in the opponent's hand">${"<i></i>".repeat(Math.min(f.foe, 12))}</div>
+        ${permanents(f, 1, live)}</div>
+      <p class="call"><span>${f.said.join(". ") || (i && f.turn !== frames[i - 1].turn ? `Turn ${f.turn} begins` : i ? "" : "Opening hands")}</span></p>
+      <div class="half${f.active === 1 ? " active" : ""}">${permanents(f, 0, live)}${seat(0, "You")}
+        <ul class="hand" aria-label="Your hand">${f.hand.map((c) => spot(c, { live: live.includes(c) })).join("")}</ul></div>
+      ${
+        f.stack.length
+          ? `<ul class="onstack" aria-label="On the stack">${groups(f.stack, (x) => x.c + !!x.ability)
+              .map(([, [x, ...more]]) =>
+                x.c
+                  ? spot(x.c, { n: more.length + 1, live: true, tag: x.ability ? "Ability" : "" })
+                  : `<li>${more.length ? more.length + 1 + " abilities" : "Ability"} on the stack</li>`,
+              )
+              .join("")}</ul>`
+          : ""
+      }`;
+    const now = [...log.querySelectorAll("[data-step]")].filter((x) => +x.dataset.step <= i).at(-1);
+    log.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    if (now) {
+      now.setAttribute("aria-current", "step");
+      const top = now.offsetTop - log.offsetTop;
+      if (top < log.scrollTop || top + now.offsetHeight > log.scrollTop + log.clientHeight)
+        log.scrollTop = top - log.clientHeight / 2;
+    }
+    $("prev").disabled = i === 0;
+    $("next").disabled = i === frames.length - 1;
+    if (i === frames.length - 1) stop();
+  };
+  const step = (by) => {
+    s.value = +s.value + by;
     paint();
   };
   s.oninput = paint;
   $("prev").onclick = () => step(-1);
   $("next").onclick = () => step(1);
+  log.onclick = (e) => {
+    const to = e.target.closest("[data-step]");
+    if (!to) return;
+    stop();
+    s.value = to.dataset.step;
+    paint();
+  };
   b.onclick = () => {
     if (b.textContent === "Pause") return stop();
     if (+s.value === frames.length - 1) s.value = 0;
     b.textContent = "Pause";
     paint();
-    clock = setInterval(() => step(1), 500);
+    clock = setInterval(() => step(1), 1000);
   };
   paint();
 }
+
+// A card under the pointer or keyboard focus is shown large enough to read.
+function zoom(el) {
+  const box = $("zoom"),
+    c = el?.dataset.card;
+  if (!box) return;
+  box.hidden = !c || !scan(c);
+  if (box.hidden) return;
+  box.innerHTML = `<img src="${scan(c)}" alt="" />`;
+  // Keep clear of the card itself.
+  const at = el.getBoundingClientRect();
+  box.classList.toggle("left", at.left > innerWidth / 2);
+}
+for (const [on, off] of [
+  ["pointerover", "pointerout"],
+  ["focusin", "focusout"],
+]) {
+  $("dlg").addEventListener(on, (e) => {
+    const el = e.target.closest?.("[data-card]");
+    if (el && (on !== "focusin" || el.matches(":focus-visible"))) zoom(el);
+  });
+  $("dlg").addEventListener(off, (e) => e.target.closest?.("[data-card]") && zoom());
+}
+// A picture that can't load leaves the card's name showing.
+document.addEventListener("error", (e) => e.target.matches?.(".face img") && e.target.remove(), true);
 
 /* Actions --------------------------------------------------------------- */
 
