@@ -18,9 +18,9 @@ To uninstall, use Windows **Settings → Apps**. This also removes the sign-in e
 
 ## Building on Windows
 
-With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first. To build `dist/PostBoard-Setup.exe` too, install Inno Setup 6 and add a version, as in `python build_windows.py 0.4.0`. Builds without a version don't check for updates.
+With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first. To build `dist/PostBoard-Setup.exe` too, install Inno Setup 6 and add a version, as in `python build_windows.py 0.5.0`. Builds without a version don't check for updates.
 
-To release, run the **Windows release** workflow with a new version such as `v0.4.0`. It installs the build over the previous release while that is running, has it update itself, uninstalls it, and publishes only if all of that works. `check_installer.py` holds those checks. Run it only on a machine without PostBoard installed.
+To release, run the **Windows release** workflow with a new version such as `v0.5.0`. It installs the build over the previous release while that is running, has it update itself, uninstalls it, and publishes only if all of that works. `check_installer.py` holds those checks. Run it only on a machine without PostBoard installed.
 
 ## Running from source
 
@@ -43,7 +43,7 @@ Optional fallback when monthly data is unavailable: put one user-authorized aver
 
 Your own decks are matched on their full main deck. A list takes the archetype whose average shares the most of its cards, weighted toward cards few archetypes play. It needs a weighted share of at least 35% and a 5 point lead. A list that misses that follows the other lists saved under the same deck name, or keeps its own name. Matches are saved per list, and a name set by hand always wins.
 
-The first assigned labels and evidence are saved per seat. Sync never rewrites them. Pending matches are checked in bulk on sync and can be corrected manually. Unknown and Ambiguous are abstentions. First-game evidence ignores sideboard-only cards. Full reads count sideboard-only hits at quarter weight. Observed cards may include generated cards. The matrix and guide use the saved full-match read, so they can include information learned later. Each guide groups exact swaps vs game one within a matchup, across all versions of the deck or all decks of the archetype. It ranks plans by (wins + 2)/(games + 4) and suggests only plans seen in at least three unique matches. This is descriptive, not proof of causality. Pending and ambiguous groups do not generate recommendations.
+The first assigned labels and evidence are saved per seat. Sync never rewrites them. Pending matches are checked in bulk on sync and can be corrected manually. Unknown and Ambiguous are abstentions. First-game evidence ignores sideboard-only cards. Full reads count sideboard-only hits at quarter weight. Observed cards may include generated cards. The matrix and guide use the saved full-match read, so they can include information learned later. Each guide groups exact swaps vs game one within a matchup, across all versions of the deck or all decks of the archetype. It ranks plans you've tried by (wins + 2)/(games + 4). The suggested plan starts from the one you use most and changes up to three swaps, each only when your games make it at least 90% likely to be right. This is descriptive, not proof of causality. Pending and ambiguous groups do not generate recommendations.
 
 ## Card art
 
