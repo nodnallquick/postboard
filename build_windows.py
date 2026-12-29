@@ -2,6 +2,7 @@
 
 Pass a version such as 0.4.0 to also build PostBoard-Setup.exe with Inno Setup 6.
 """
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,8 @@ def smoke_test(exe):
                     return json.load(r)
 
             assert post("/state")["rows"] == []
+            # The button over Arena makes its window once its pictures load.
+            assert ctypes.windll.user32.FindWindowW("PostBoardOverlay", None)
             second = subprocess.run([standalone, "--silent"], cwd=tmp, env=env, timeout=30)
             assert second.returncode == 0 and proc.poll() is None
             post("/stop")

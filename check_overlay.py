@@ -52,7 +52,18 @@ def main(folder):
 
     def snap(name):
         time.sleep(0.5)
-        ImageGrab.grab(include_layered_windows=True).save(out / (name + ".png"))
+        image = ImageGrab.grab(include_layered_windows=True).convert("RGB")
+        image.save(out / (name + ".png"))
+        if not button.drawn:
+            return
+        # What is on screen must be the button's own picture.
+        key, x, y = button.drawn
+        data, wide, high = button.cache[key]
+        solid = [i for i in range(wide * high) if data[i * 4 + 3] == 255]
+        same = sum(max(abs(a - b) for a, b in zip(image.getpixel((x + i % wide, y + i // wide)),
+                                                  data[i * 4:i * 4 + 3][::-1])) < 4 for i in solid)
+        print(name, key, f"{same} of {len(solid)} pixels match")
+        assert len(solid) > wide * high * 0.9 and same > len(solid) * 0.98, "Drawn wrong"
 
     def visible():
         return bool(user.IsWindowVisible(button.hwnd))
