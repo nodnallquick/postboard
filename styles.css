@@ -664,6 +664,14 @@ thead th:has(> .axis) {
   display: flex;
   align-items: center;
 }
+.says {
+  display: grid;
+  white-space: nowrap;
+}
+.line {
+  display: block;
+  white-space: nowrap;
+}
 .titled {
   display: flex;
   align-items: center;

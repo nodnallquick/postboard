@@ -80,7 +80,7 @@ let state,
   order = "recent", // How Decks is sorted.
   measure = "match", // What the matchup matrix counts.
   early = null, // First turns of every game, by match and seat.
-  by3 = { turn: 2, seat: "all", seen: 3, open: "" }, // Choices on Early turns.
+  by3 = { turn: 2, seat: "all", seen: 3, open: "", cards: "" }, // Choices on Early turns.
   arrive = null, // Filters to apply when the next page opens.
   info = {}, // Card details by name.
   limit = PAGE,
@@ -344,11 +344,13 @@ const HELP = {
   "matches.Games": "Each square is one game, in order. W is a win and L is a loss.",
   Wins: "The share of these games you won. The small number is wins, then losses.",
   plan: "The cards you swapped in and out that have won most often against this deck. It needs three matches with the same swaps before PostBoard suggests it.",
-  impact: "Compares postboard games where you had drawn the card by your turn 5 with games where you brought it in but hadn't. If you win more often when you draw it, it's probably doing its job. It can't show whether the card you took out would have done just as well.",
-  "Brought in": "How many of these games you swapped this card in for.",
+  impact: "For each card, how you do when you've drawn it by turn 5 against when it's still in your deck, in game 1 and again after sideboarding. It's a hint, not proof: your opponent swaps cards too, and with this many cards one or two will stand out by luck.",
+  "What it suggests": "What the two records say about swapping this card. It leans on the games after sideboarding, then checks whether game 1 agrees. When both agree, trust it more.",
+  "Your swaps": "How often you took this card out, or put more of it in, across your games after sideboarding.",
+  "impact.Game 1": "How sure PostBoard is that drawing this card helps in the first game, before anyone swaps cards. You haven't chosen what to cut yet, so it's the fairest read on the card itself.",
+  "impact.Postboard": "How sure PostBoard is that drawing this card helps in games 2 and 3. It needs 10 games where you drew it and 10 where you didn't, and gives no verdict under 80% sure. 50% would be a coin flip.",
   "Drew it": "Your win rate when you had this card by your turn 5.",
   "Didn't draw it": "Your win rate when it was in your deck but hadn't turned up by your turn 5.",
-  "Does it help?": "How sure PostBoard is that you win more, or less, when you draw this card. 50% sure would be a coin flip. It gives no answer until there are 10 games with it and 10 without, and none under 80%.",
   "Win rate": "The share of these games you won, then wins and losses. Green or red means clearly above or below your usual win rate here. Sorting goes easy on small numbers, so 3–0 doesn't jump to the top.",
   "Likely range": "A few games can mislead, so this shows where your real win rate probably sits. The dot is your record so far, the bar is the likely range, and the thin line is your usual win rate here. A shorter bar means a surer answer.",
   Evidence: "How seriously to take the row. Too early: fewer than 20 games. No clear difference: about your usual win rate. Worth watching: a gap that could still be luck. Strong: 50 or more games and unlikely to be luck.",
@@ -1153,66 +1155,141 @@ function surer(a, b, base) {
   return p;
 }
 
-/* Which sideboard cards help: games where a card you brought in had turned up by your
-   turn 5, against games where it hadn't. It covers every opponent in view, because one
-   matchup alone has too few games. */
+/* How each card does in game 1 and after sideboarding. In each phase, games where it
+   had turned up by your turn 5 are set against games where it was in the deck but
+   hadn't. The phases stay apart: opponents sideboard too, so a card can really change. */
 const NEED = 10;
-function impact(post) {
-  loadEarly();
-  const head = titled("Which sideboard cards help", "impact");
-  if (!early) return `<section class="block">${head}${earlyWait()}</section>`;
-  const base = rate(post),
-    by = new Map();
-  for (const g of post) {
+function phase(gs) {
+  const by = new Map(),
+    base = rate(gs);
+  for (const g of gs) {
     const e = earlyOf(g);
     if (!e || e.turns[0] < 5 || !g.kept.length) continue;
     const had = new Set([...g.kept, ...e.drew.filter(([k]) => k <= 5).map((d) => d[1])]);
-    for (const c of Object.keys(g.boardin)) {
-      if (!by.has(c)) by.set(c, { c, drew: [], not: [], main: false });
-      const r = by.get(c);
-      r[had.has(c) ? "drew" : "not"].push(g);
-      // A main deck copy looks the same once drawn.
-      r.main ||= !!g.x.main[c];
+    for (const c of new Set([...Object.keys(g.x.main), ...Object.keys(g.boardin)])) {
+      if (isLand(c) || (g.x.main[c] || 0) - (g.boardout[c] || 0) + (g.boardin[c] || 0) <= 0) continue;
+      if (!by.has(c)) by.set(c, { drew: [], not: [] });
+      by.get(c)[had.has(c) ? "drew" : "not"].push(g);
     }
   }
-  const rows = [...by.values()].map((r) => {
-      const short = Math.min(r.drew.length, r.not.length) < NEED,
-        p = r.main || short || !(base > 0 && base < 1) ? null : surer(r.drew, r.not, base);
-      return { ...r, short, p, sure: p === null ? null : Math.max(p, 1 - p) };
-    }),
-    more = (n, what) => (n < NEED ? `${NEED - n} more ${what}` : ""),
-    say = (r) => {
-      if (r.main) return '<span class="quiet">Can\'t tell, main deck has copies too</span>';
-      if (r.short)
-        return `<span class="quiet">Too early, needs ${[more(r.drew.length, "with it"), more(r.not.length, "without")].filter(Boolean).join(" and ")}</span>`;
-      if (r.sure === null || r.sure < 0.8) return '<span class="quiet">No clear difference</span>';
-      const up = r.p > 0.5;
-      return `<b class="${up ? "good" : "bad"}">${r.sure >= 0.95 ? "Very likely" : "Probably"} ${up ? "helps" : "hurts"}</b>, ${Math.min(99, Math.round(100 * r.sure))}% sure`;
-    },
+  for (const r of by.values()) {
+    r.short = Math.min(r.drew.length, r.not.length) < NEED;
+    r.p = r.short || !(base > 0 && base < 1) ? null : surer(r.drew, r.not, base);
+    r.sure = r.p === null ? null : Math.max(r.p, 1 - r.p);
+    // 1 helps, -1 hurts, 0 no clear difference.
+    r.way = r.sure === null || r.sure < 0.8 ? 0 : r.p > 0.5 ? 1 : -1;
+  }
+  return by;
+}
+
+// What a card's record says about swapping it, or nothing when it says too little.
+function advice({ side, cut, one, post }) {
+  const now = post?.way || 0,
+    was = one?.way || 0;
+  if (now) {
+    const what = side
+      ? now > 0
+        ? "Keep bringing it in"
+        : "Consider leaving it out"
+      : now > 0
+        ? cut
+          ? "Think twice before cutting it"
+          : "Keep it in"
+        : "Consider cutting it";
+    return [
+      what,
+      side ? "" : !one || one.short ? "Too few game 1s to back it up" : was === now ? "Game 1 agrees" : was ? "Game 1 says the opposite" : "Game 1 doesn't back it up",
+    ];
+  }
+  if (was > 0 && cut) return ["Check you need to cut it", "It does well in game 1"];
+  if (was < 0) return ["A card you could cut", "It does badly in game 1"];
+  return null;
+}
+
+function impact(post, first, foe) {
+  loadEarly();
+  const head = titled("Are your swaps right?", "impact");
+  if (!early) return `<section class="block">${head}${earlyWait()}</section>`;
+  const only = (a) => a.filter((g) => g.x.arch === foe),
+    several = foe && post.some((g) => g.x.arch !== foe),
+    ready = several && [...phase(only(post)).values()].some((r) => !r.short),
+    one = several && (by3.cards === "one" || (by3.cards === "" && ready)),
+    after = one ? only(post) : post,
+    before = one ? only(first) : first,
+    A = phase(before),
+    B = phase(after),
+    times = (c, key) => after.filter((g) => g[key][c]).length,
+    rows = distinct([...A.keys(), ...B.keys()])
+      .map((c) => {
+        const r = { c, one: A.get(c), post: B.get(c), side: !before.some((g) => g.x.main[c]), cut: times(c, "boardout"), brought: times(c, "boardin") };
+        // Swapped out every time, or never in, is different from no games to judge by.
+        r.away = { one: r.side, post: r.side ? !r.brought : r.cut === after.length };
+        r.says = advice(r);
+        return r;
+      })
+      .sort((a, b) => b.cut + b.brought - a.cut - a.brought || a.c.localeCompare(b.c)),
+    verdictHtml = (r, away) =>
+      !r
+        ? `<span class="quiet">${away ? "Not in the deck" : "Too early"}</span>`
+        : r.short
+          ? '<span class="quiet">Too early</span>'
+          : !r.way
+            ? '<span class="quiet">No clear difference</span>'
+            : `<span class="says"><b class="${r.way > 0 ? "good" : "bad"}">${r.sure >= 0.95 ? "Very likely" : "Probably"} ${r.way > 0 ? "helps" : "hurts"}</b><span class="quiet small">${Math.min(99, Math.round(100 * r.sure))}% sure</span></span>`,
     result = (label, f) => ({
       label,
       cls: "num",
       sort: (r) => rate(f(r)),
-      html: (r) => (f(r).length < NEED && f(r).length ? rateHtml(f(r)).replace('class="rate"', 'class="rate thin"').replace(/<b class="[^"]*"/, "<b") : rateHtml(f(r))),
-    });
-  return `<section class="block">${head}
-    <p class="quiet">Postboard games where you brought the card in and reached turn 5, against every opponent shown.</p>
+      html: (r) => {
+        const a = f(r);
+        return a.length ? `<span class="rate${a.length < NEED ? " thin" : ""}"><b>${pct(a)}</b><span>${rec(a)}</span></span>` : rateHtml(a);
+      },
+    }),
+    columns = (label, key) => [
+      { label, cls: "split", sort: (r) => r[key]?.sure ?? null, html: (r) => verdictHtml(r[key], r.away[key]) },
+      result("Drew it", (r) => r[key]?.drew || []),
+      result("Didn't draw it", (r) => r[key]?.not || []),
+    ];
+  return `<section class="block"><div class="head">${head}${
+    several
+      ? `<div class="actions">${seg("Matchups", "cards", [
+          ["all", "All matchups"],
+          ["one", E(foe)],
+        ]).replace(`data-v="${one ? "one" : "all"}" aria-pressed="false"`, `data-v="${one ? "one" : "all"}" aria-pressed="true"`)}</div>`
+      : ""
+  }</div>
+    <p class="quiet">${
+      one && !ready
+        ? `Not enough games against ${E(foe)} yet. All matchups gives a better answer for now.`
+        : `Win rates count games that reached your turn 5. Swaps are out of ${plural(after.length, "game")} after sideboarding. A card that helps in both phases is the surest sign.`
+    }</p>
     ${
       rows.length
         ? table({
             id: "impact",
-            label: "Results by sideboard card",
+            label: "Each card in game 1 and after sideboarding",
             rows,
-            sort: { col: 2, asc: false },
+            // Rows that say something come first, the surest at the top.
+            sort: { col: 1, asc: false },
             cols: [
               { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
-              { label: "Does it help?", sort: (r) => r.sure, html: say },
-              { label: "Brought in", cls: "num", sort: (r) => r.drew.length + r.not.length, html: (r) => r.drew.length + r.not.length },
-              result("Drew it", (r) => r.drew),
-              result("Didn't draw it", (r) => r.not),
+              {
+                label: "What it suggests",
+                sort: (r) => (r.says ? ((r.post?.way ? 1 : 0) + ((r.post?.way ? r.post : r.one)?.sure || 0)) : null),
+                html: (r) => (r.says ? `<span class="says">${r.says[0]}${r.says[1] ? `<span class="quiet small">${r.says[1]}</span>` : ""}</span>` : '<span class="quiet">Nothing yet</span>'),
+              },
+              {
+                label: "Your swaps",
+                sort: (r) => r.cut + r.brought,
+                html: (r) =>
+                  [r.cut && `Cut in ${r.cut}`, r.brought && `Added in ${r.brought}`].filter(Boolean).map((t) => `<span class="line">${t}</span>`).join("") ||
+                  '<span class="quiet">Never swapped</span>',
+              },
+              ...columns(KEY1, "one"),
+              ...columns(KEY2, "post"),
             ],
           })
-        : '<p class="empty">No postboard game with a replay reached turn 5 yet.</p>'
+        : '<p class="empty">No game with a replay reached turn 5 yet.</p>'
     }</section>`;
 }
 
@@ -1238,11 +1315,13 @@ function sideboard() {
     left = unread
       ? `<p class="note">${plural(unread, "game")} left out because the opponent's deck isn't known. Name it in a match review to include it.</p>`
       : "",
-    cards = post.length ? impact(post) : "";
+    // Plans are per opponent, and this section can follow the one being looked at.
+    cards = (foe) =>
+      post.length ? impact(post, game1(games(pool)).filter((g) => seat === "Either" || g.play === (seat === "Play")), foe) : "";
   if (!known.length && unread)
     return `<div class="empty"><h2>Your opponents' decks aren't named yet</h2>
       <p>Sideboard plans are compared by opponent. PostBoard can name decks from the cards you saw, or you can name them yourself in a <a href="#matches">match review</a>.</p>
-      <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}</div>${cards}`;
+      <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}</div>${cards("")}`;
   if (!known.length)
     return `${seats}<div class="empty"><h2>No sideboard plans to compare</h2><p>Plans appear here after game 2 against a named deck.</p></div>${left}`;
   if (!known.some(([k]) => k === plan)) plan = known[0][0];
@@ -1290,7 +1369,7 @@ function sideboard() {
         <p>A plan is the exact set of cards swapped since game 1, counted across every version of the deck. Plans rank by (wins + 2) ÷ (games + 4), so a short lucky run doesn't jump ahead. These are your results, not proof that a plan caused them.</p></details>
       ${left}
     </div></div>
-  ${cards}`;
+  ${cards(x.arch)}`;
 }
 
 /* Early turns ----------------------------------------------------------- */
