@@ -2,21 +2,25 @@
 
 ## Windows 10 or 11 (64-bit x64)
 
-1. Download **[PostBoard.exe](https://github.com/nodnallquick/postboard/releases/latest/download/PostBoard.exe)**. No installer or separate Python download is needed.
-2. Double-click **PostBoard.exe**. Follow the prompts in your browser.
+1. Download **[PostBoard-Setup.exe](https://github.com/nodnallquick/postboard/releases/latest/download/PostBoard-Setup.exe)** and run it. It needs no administrator rights or separate Python download. Windows may show a warning because the installer is unsigned.
+2. PostBoard opens in your browser. Follow the prompts there.
 3. Finish a match with Detailed Logs enabled. The tracker checks every 30 seconds.
 
-Close the tab to keep tracking in the background. Double-click PostBoard.exe to reopen the dashboard or start tracking again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**.
+Close the tab to keep tracking in the background. Open PostBoard from the Start menu to reopen the dashboard or start tracking again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**.
 
 To skip reopening it after every restart, turn on **Settings & sharing → Start PostBoard when I sign in to Windows**. It is off by default, needs no administrator rights, and starts the tracker in the background without opening a browser tab. Turning it off removes the startup entry.
 
-To upgrade, stop the previous tracker first, then open the new PostBoard.exe once. If starting at sign-in is on, that also points it at the new file. Do the same if you move PostBoard.exe. Your history and settings stay in the original LanternArena data folder. Windows may show a warning because the executable is unsigned.
+PostBoard checks this repository's GitHub releases for updates when it starts and every six hours. The check sends no player or match information. When there is a new version, an **Update** button appears at the top of the dashboard. It downloads the installer, checks it against the checksum GitHub publishes, closes PostBoard, updates it and starts it again. You can also check from **Settings & sharing → Updates**, or run a newer PostBoard-Setup.exe yourself while PostBoard is running.
 
-To uninstall, turn off starting at sign-in, stop the tracker, then delete PostBoard.exe. PostBoard has no uninstaller, so deleting the file first leaves an unused entry in Windows' startup list. To remove that entry, run `reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v PostBoard /f` in Command Prompt.
+If you used an earlier PostBoard.exe download, run the installer once. It closes the running copy, and your history and settings stay in the original LanternArena data folder. You can then delete the old download. If starting at sign-in is on, it moves to the installed copy.
+
+To uninstall, use Windows **Settings → Apps**. This also removes the sign-in entry. Your match history stays in the LanternArena folder until you delete it.
 
 ## Building on Windows
 
-With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first.
+With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first. To build `dist/PostBoard-Setup.exe` too, install Inno Setup 6 and add a version, as in `python build_windows.py 0.4.0`. Builds without a version don't check for updates.
+
+To release, run the **Windows release** workflow with a new version such as `v0.4.0`. It installs the build over the previous release while that is running, has it update itself, uninstalls it, and publishes only if all of that works. `check_installer.py` holds those checks. Run it only on a machine without PostBoard installed.
 
 ## Running from source
 

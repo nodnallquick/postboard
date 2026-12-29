@@ -1,4 +1,7 @@
-"""Build PostBoard.exe on Windows and verify it in an empty folder."""
+"""Build PostBoard.exe on Windows and verify it in an empty folder.
+
+Pass a version such as 0.4.0 to also build PostBoard-Setup.exe with Inno Setup 6.
+"""
 import json
 import os
 from pathlib import Path
@@ -48,11 +51,25 @@ def smoke_test(exe):
                 proc.wait()
 
 
+def build_installer(version):
+    iscc = shutil.which("iscc") or str(
+        Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6" / "ISCC.exe")
+    subprocess.run([iscc, "/Qp", f"/DAppVersion={version}", "PostBoard.iss"], check=True)
+
+
 if __name__ == "__main__":
+    version = sys.argv[1] if len(sys.argv) > 1 else ""
+    if version and not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        sys.exit("Version must look like 0.4.0")
     os.chdir(Path(__file__).resolve().parent)
+    Path("build").mkdir(exist_ok=True)
+    Path("build/version.txt").write_text(version, "utf-8")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--onefile", "--windowed",
         "--name", "PostBoard", "--icon", "PostBoard.ico", "--noupx",
-        "--add-data", "index.html:.", "--add-data", "PostBoard.svg:.", "app.py",
+        "--add-data", "index.html:.", "--add-data", "PostBoard.svg:.",
+        "--add-data", "build/version.txt:.", "app.py",
     ], check=True)
     smoke_test(Path("dist/PostBoard.exe").resolve())
+    if version:
+        build_installer(version)

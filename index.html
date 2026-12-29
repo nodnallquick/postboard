@@ -221,6 +221,7 @@
   <header>
     <strong><img src="/PostBoard.svg" width="32" style="vertical-align:middle" alt=""> PostBoard <small> / ARENA</small></strong>
     <div class="row">
+      <button id="updateNow" onclick="installUpdate()" hidden></button>
       <small id="status"></small><button onclick="load()">Refresh</button
       ><button onclick="go(5)">Settings & sharing</button>
     </div>
@@ -320,6 +321,7 @@
     async function load() {
       state = await api("state");
       $("status").textContent = state.status;
+      showUpdate(state.update);
       let versions = new Map();
       for (let x of [...state.rows].sort((a, b) =>
         a.date.localeCompare(b.date),
@@ -688,7 +690,7 @@
       }
     }
     async function pollMeta() {
-      if (!$("metaStatus")) return;
+      if (updating || !$("metaStatus")) return;
       const active = state.meta.busy;
       const m = await api("meta");
       state.meta = m;
@@ -709,6 +711,7 @@
             "C:\\Program Files\\Wizards of the Coast\\MTGA\\MTGA_Data",
         ) +
         '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button>' +
+        updatePanel() +
         startupPanel() +
         '</article><article><h2>Optional local averages</h2><p>Used when the monthly reference is unavailable. Place one Arena text list per archetype in <code>' +
         E(state.home) +
@@ -719,13 +722,79 @@
         '</p></article><article><h2>Import a friend’s file</h2><p>Use a consistent contributor alias. Each UUID counts once. Opposite seats remain available for review. Same-seat duplicates are skipped.</p><label>Contributor <input id=alias></label><input type=file accept=".json" id=file><p><button onclick="receive()">Import JSON</button></p></article><article><h2>Export my matches</h2><p>Includes only your own seats. Files contain UUIDs, timestamps, decklists, swaps, opponent cards, labels and results. Review before sharing.</p><label><input id=full type=checkbox> Include private hands and replay events</label><button onclick="send(false)">All personal</button> <button onclick="send(true)">My current selection</button></article></div>'
       );
     }
+    let updating = false;
+    function showUpdate(u) {
+      state.update = u;
+      $("updateNow").hidden = !u.latest;
+      $("updateNow").disabled = u.busy || updating;
+      $("updateNow").textContent =
+        u.busy || updating ? "Updating…" : "Update to " + u.latest;
+      if ($("updateStatus")) $("updateStatus").textContent = updateStatus(u);
+    }
+    function updateStatus(u) {
+      if (!u.version) return "This copy was not built from a release, so it does not check for updates.";
+      return (
+        "Version " + u.version + ". " +
+        (u.message ||
+          (u.latest
+            ? "PostBoard " + u.latest + " is available."
+            : "PostBoard checks for updates every few hours."))
+      );
+    }
+    function updatePanel() {
+      return (
+        '<hr><h2>Updates</h2><p id=updateStatus>' +
+        E(updateStatus(state.update)) +
+        "</p>" +
+        (state.update.version
+          ? '<button onclick="checkUpdate()">Check for updates</button>'
+          : "")
+      );
+    }
+    async function checkUpdate() {
+      try {
+        showUpdate(await api("updates", { check: true }));
+      } catch (e) {
+        throw Error("Could not check for updates. " + e.message);
+      }
+    }
+    async function installUpdate() {
+      if (updating) return;
+      updating = true;
+      const from = "__TOKEN__",
+        end = Date.now() + 600000;
+      try {
+        showUpdate(await api("update"));
+        // PostBoard goes away and comes back with a new token when it is done.
+        while (Date.now() < end) {
+          await new Promise((r) => setTimeout(r, 1500));
+          let page;
+          try {
+            page = await (await fetch("/", { cache: "no-store" })).text();
+          } catch {
+            $("status").textContent = "Restarting PostBoard…";
+            continue;
+          }
+          if (!page.includes(from)) return location.reload();
+          const u = await api("updates").catch(() => null);
+          if (!u) continue;
+          state.update = u;
+          $("status").textContent = u.message;
+          if (!u.busy) throw Error(u.message);
+        }
+        throw Error("The update did not finish. Open PostBoard from the Start menu.");
+      } finally {
+        updating = false;
+        showUpdate({ ...state.update, busy: false });
+      }
+    }
     function startupPanel() {
       const s = state.startup;
       if (!s.supported) return "";
       return (
         '<hr><label><input id=startup type=checkbox onchange="setStartup(this)"' +
         (s.on ? " checked" : "") +
-        "> Start PostBoard when I sign in to Windows</label><p>Runs quietly in the background without opening this page. Turn this off before deleting PostBoard.exe.</p>" +
+        "> Start PostBoard when I sign in to Windows</label><p>Runs quietly in the background without opening this page.</p>" +
         (s.on && s.blocked
           ? "<p><em>Windows is blocking this. Open Windows Settings → Apps → Startup and turn on PostBoard.</em></p>"
           : "")
@@ -749,7 +818,7 @@
       if (confirm("Stop the local watcher and server?")) {
         await api("stop");
         document.body.textContent =
-          "PostBoard stopped. Use PostBoard.exe to start again.";
+          "PostBoard stopped. Open PostBoard again to restart it.";
       }
     }
     async function configure() {
@@ -984,7 +1053,7 @@
     dlg.onclose = () => clearInterval(clock);
     load();
     setInterval(() => {
-      if (!dlg.open && tab !== 5 && !$("player") && $("view")) load();
+      if (!updating && !dlg.open && tab !== 5 && !$("player") && $("view")) load();
     }, 30000);
   </script>
 </html>
