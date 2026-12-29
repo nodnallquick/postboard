@@ -1,6 +1,7 @@
 import json, re, hashlib, sqlite3, uuid, math
 from pathlib import Path
 from collections import Counter, defaultdict
+from contextlib import closing
 from datetime import datetime, timezone, timedelta, date
 
 
@@ -73,7 +74,8 @@ def latest_database(folder):
 
 
 def database(path):
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    # Close it promptly: Windows can't replace a file that is still open.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         return dict(
             db.execute(
                 "select GrpId,Loc from Cards join Localizations_enUS on LocId=TitleId"
@@ -118,22 +120,29 @@ def decode(mid, m, deck, player, names):
     def card(k):
         return names.get(k, "#" + str(k))
 
+    def cards(s):
+        return Counter(card(int(k)) for k in re.findall(r"\d+", s))
+
+    # Each deck list with its position, to tell which game it was sent for.
     decks = [
-        Counter(card(int(k)) for k in re.findall(r"\d+", s))
-        for s in re.findall(r'"deckCards":\s*\[([^\]]+)\]', m)
+        (d.start(), cards(d[1]))
+        for d in re.finditer(r'"deckCards":\s*\[([^\]]+)\]', m)
     ]
-    sides = [
-        Counter(card(int(k)) for k in re.findall(r"\d+", s))
-        for s in re.findall(r'"sideboardCards":\s*\[([^\]]+)\]', m)
-    ]
-    if not decks or not sides:
+    if not decks:
         return
+    main = decks[0][1]
+    # Arena omits an empty sideboard, so only look next to the first deck list.
+    stop = decks[1][0] if len(decks) > 1 else len(m)
+    side = re.compile(r'"sideboardCards":\s*\[([^\]]+)\]').search(m, decks[0][0], stop)
+    side = cards(side[1]) if side else Counter()
     games = []
     seen = set()
     start = None
     winner = None
     g = None
-    for line in m.splitlines():
+    end = gamestart = 0
+    for line in m.splitlines(keepends=True):
+        begin, end = end, end + len(line)
         if '"greToClientEvent"' not in line:
             continue
         try:
@@ -146,12 +155,20 @@ def decode(mid, m, deck, player, names):
             if info.get("matchID", mid).lower() != mid:
                 continue
             num = info.get("gameNumber", len(games))
+            if games and num > len(games) + 1:
+                return  # A whole game is missing from the log
             if num == len(games) + 1:
                 if not start:
                     start = int(obj["timestamp"])
-                j = 2 * (num - 1)
-                if j >= len(decks):
-                    return
+                deck_now = main
+                if games:
+                    # Between games the server asks for a deck, then the player
+                    # submits one. Reconnecting resends lists, so use the latest.
+                    sent = [d for at, d in decks if gamestart <= at < begin]
+                    if len(sent) < 2:
+                        return
+                    deck_now = sent[-1]
+                gamestart = end
                 g = dict(
                     play=None,
                     win=None,
@@ -159,8 +176,8 @@ def decode(mid, m, deck, player, names):
                     kept=[],
                     frames=[],
                     seen=[],
-                    boardin=dict(decks[j] - decks[0]),
-                    boardout=dict(decks[0] - decks[j]),
+                    boardin=dict(deck_now - main),
+                    boardout=dict(main - deck_now),
                 )
                 games.append(g)
                 ids = {}
@@ -190,8 +207,10 @@ def decode(mid, m, deck, player, names):
                     for r in info.get("results", [])
                     if r.get("scope") == "MatchScope_Game"
                 ]
-                if len(wins) >= num and wins[num - 1]:
-                    g["win"] = wins[num - 1] == me
+                # Earlier results fill in a game whose ending was missed.
+                for x, team in zip(games, wins):
+                    if team:
+                        x["win"] = team == me
             for o in st.get("gameObjects", []):
                 if o.get("grpId") and o.get("instanceId"):
                     name = card(o["grpId"])
@@ -282,8 +301,8 @@ def decode(mid, m, deck, player, names):
         date=datetime.fromtimestamp(start / 1000, timezone.utc).isoformat(),
         deck=deck or "Unnamed deck",
         event=event[1] if event else "Unknown",
-        main=dict(decks[0]),
-        side=dict(sides[0]),
+        main=dict(main),
+        side=dict(side),
         win=winner == me,
         games=games,
     )

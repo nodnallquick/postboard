@@ -6,6 +6,7 @@
 !Start.bat
 !README.md
 !test_app.py
+!test_core.py
 !Publish.ps1
 !HANDOFF.md
 !build_windows.py

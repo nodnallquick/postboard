@@ -1,5 +1,6 @@
 from core import database, latest_database, decode, rank, window, parse, segments
 from collections import Counter
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone, date
 from pathlib import Path
 import sqlite3, json, uuid
@@ -18,10 +19,13 @@ status = "Waiting for Arena folder"
 wake = threading.Event()
 
 
+@contextmanager
 def conn():
-    c = sqlite3.connect(HOME / "matches.sqlite", timeout=20)
-    c.execute("pragma foreign_keys=ON")
-    return c
+    # Leaving "with sqlite3.connect()" commits but does not close the file.
+    with closing(sqlite3.connect(HOME / "matches.sqlite", timeout=20)) as c:
+        c.execute("pragma foreign_keys=ON")
+        with c:
+            yield c
 
 
 with conn() as db:
