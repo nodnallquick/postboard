@@ -814,6 +814,75 @@ thead [aria-sort] button.sort-only::after {
   outline-offset: -2px;
 }
 
+/* Rows that open in place. The whole row is the target; card names stay on top of it. */
+.folds {
+  container-type: inline-size;
+}
+.folds tbody tr:not(.below) {
+  position: relative;
+}
+.folds th:first-child {
+  padding-left: var(--s2);
+}
+.folds tbody tr:not(.below):hover,
+.folds .on {
+  background: var(--surface);
+}
+.fold {
+  display: inline-flex;
+  gap: var(--s2);
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.fold::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.fold[aria-expanded="true"]::before {
+  transform: translateY(-0.1rem) rotate(45deg);
+}
+.fold::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.fold:focus-visible {
+  outline: none;
+}
+.fold:focus-visible::after {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.folds td .cardname {
+  position: relative;
+  z-index: 1;
+}
+.folds .below > td {
+  height: auto;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+}
+/* As wide as the visible part of the table, so it never needs sideways scrolling. */
+.below .plan {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+  margin: 0;
+  border-radius: 0;
+}
+
 /* The matchup matrix. A cell's tint is its win rate, held back when games are few. */
 .grid table {
   border-collapse: separate;
@@ -851,8 +920,45 @@ thead [aria-sort] button.sort-only::after {
   vertical-align: bottom;
   white-space: normal;
 }
+/* The matrix scrolls in its own frame, so deck names, opponents, totals and both
+   scrollbars stay in reach. It grows past the page column on wide screens. */
 .matrix {
+  position: relative;
+  left: 50%;
+  width: fit-content;
+  min-width: 100%;
+  max-width: calc(100vw - 2 * var(--gutter));
   margin-top: var(--s4);
+  translate: -50%;
+}
+.matrix .scroll {
+  max-height: max(24rem, calc(100dvh - 13rem));
+  overflow: auto;
+  scroll-padding: 6rem 1rem 4rem 11rem;
+}
+.matrix thead th,
+.matrix tfoot > tr > * {
+  position: sticky;
+  z-index: var(--z-sticky);
+  background-color: var(--ground);
+  box-shadow: 0 0 0 2px var(--ground);
+}
+.matrix thead th {
+  top: 0;
+  vertical-align: bottom;
+}
+.matrix tfoot > tr > * {
+  bottom: 0;
+}
+.matrix tfoot td.heat {
+  background-color: color-mix(in oklab, var(--raised), var(--tint, transparent) var(--much, 0%));
+}
+.matrix .scroll.grid thead th:first-child,
+.matrix .scroll.grid tfoot th:first-child {
+  z-index: calc(var(--z-sticky) + 1);
+}
+.matrix tbody th:first-child {
+  box-shadow: 0 0 0 2px var(--ground);
 }
 .grid .split {
   border-left: var(--s3) solid var(--ground);

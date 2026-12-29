@@ -80,7 +80,7 @@ let state,
   order = "recent", // How Decks is sorted.
   measure = "match", // What the matchup matrix counts.
   early = null, // First turns of every game, by match and seat.
-  by3 = { turn: 2, seat: "all", seen: 3, open: "", cards: "", plans: "" }, // Choices on Early turns.
+  by3 = { turn: 2, seat: "all", seen: 3, open: "", cards: "", plans: "", plan: "" }, // Choices on Early turns.
   arrive = null, // Filters to apply when the next page opens.
   info = {}, // Card details by name.
   limit = PAGE,
@@ -563,13 +563,13 @@ function table({ id, label, cols, rows, sort, foot, cls = "", max = Infinity }) 
     return tip(key, name, `${id}-${i}`);
   };
   const line = (r) =>
-    `<tr>${cols
+    `<tr${r.open ? ' class="on"' : ""}>${cols
       .map((c, i) =>
         i
           ? `<td class="${c.cls || ""}"${c.tone ? heatStyle(c.tone(r)) : ""}>${c.html(r)}</td>`
           : `<th scope="row" class="${c.cls || ""}">${c.html(r)}</th>`,
       )
-      .join("")}</tr>`;
+      .join("")}</tr>${r.below ? `<tr class="below"><td colspan="${cols.length}">${r.below}</td></tr>` : ""}`;
   return `<div class="scroll ${cls}"><table aria-label="${E(label)}"><thead><tr>${cols
     .map(
       (c, i) =>
@@ -649,7 +649,10 @@ function render() {
   // Redrawing replaces the focused control, so put focus back afterwards.
   const at = document.activeElement,
     id = at?.id,
-    caret = at?.type === "search" ? at.selectionStart : null;
+    caret = at?.type === "search" ? at.selectionStart : null,
+    label = (box) => box.firstElementChild.getAttribute("aria-label"),
+    // Wide tables also keep their place when they are sorted or refreshed.
+    places = Object.fromEntries([...$("view").querySelectorAll(".scroll")].map((b) => [label(b), [b.scrollLeft, b.scrollTop]]));
   const options = select(),
     fresh = !state.config.player && !state.rows.length;
   // A deck view with no deck, such as an old bookmark, has nothing to show.
@@ -678,6 +681,7 @@ function render() {
             : pool.length
               ? views[tab]()
               : noMatch();
+  for (const b of $("view").querySelectorAll(".scroll")) [b.scrollLeft, b.scrollTop] = places[label(b)] || [0, 0];
   // On narrow windows tabs scroll sideways, so keep the current one in view.
   for (const strip of document.querySelectorAll("nav")) {
     const here = strip.querySelector("[aria-current]");
@@ -1096,7 +1100,7 @@ const matchCount = {
   label: "Matches",
   cls: "num",
   sort: ([, a]) => a.length,
-  html: ([, a]) => a.length,
+  html: ([, a]) => a.length.toLocaleString(),
 };
 
 function matches() {
@@ -1294,7 +1298,6 @@ function suggest(foe, post) {
     const far = inMatch.reduce((n, h) => n + apart(g, h), 0);
     if (far < least) [usual, least] = [g, far];
   }
-  if (!usual) return null;
 
   // What drawing a card by turn 5 changes. Every matchup sets a starting point worth 25
   // games, and this matchup's own games move it from there.
@@ -1370,7 +1373,14 @@ function suggest(foe, post) {
       }
       return { made, deck };
     },
-    { made, deck } = trades(0.9, (e) => e.level === "matchup"),
+    total = (part, f) => Object.entries(part).reduce((m, [c, n]) => m + f(n, effect(c)), 0),
+    // How likely a plan's cards coming in do more than its cards going out.
+    sureOf = ({ boardin, boardout }) => {
+      const doubt = total(boardin, (n, e) => n * n * e.var) + total(boardout, (n, e) => n * n * e.var);
+      return doubt ? chance((total(boardin, (n, e) => n * e.by) - total(boardout, (n, e) => n * e.by)) / Math.sqrt(doubt)) : null;
+    };
+  if (!usual) return { g: null, made: [], ideas: [], effect, sureOf };
+  const { made, deck } = trades(0.9, (e) => e.level === "matchup"),
     boardin = {},
     boardout = {};
   for (const c of distinct([...deck.keys(), ...Object.keys(main)])) {
@@ -1378,16 +1388,14 @@ function suggest(foe, post) {
     if (n > 0) boardin[c] = n;
     if (n < 0) boardout[c] = -n;
   }
-  const total = (part, f) => Object.entries(part).reduce((m, [c, n]) => m + f(n, effect(c)), 0),
-    doubt = total(boardin, (n, e) => n * n * e.var) + total(boardout, (n, e) => n * n * e.var),
-    // Undoing something you did every time isn't an idea, it's an argument.
-    settled = (t) => inMatch.length >= 2 && (inMatch.every((g) => g.boardout[t.i]) || inMatch.every((g) => g.boardin[t.o]));
+  // Undoing something you did every time isn't an idea, it's an argument.
+  const settled = (t) => inMatch.length >= 2 && (inMatch.every((g) => g.boardout[t.i]) || inMatch.every((g) => g.boardin[t.o]));
   return {
     g: { boardin, boardout },
     made,
     ideas: trades(0.8, (e) => e.level !== "early").made.filter((t) => !settled(t) && !made.some((m) => m.i === t.i && m.o === t.o)),
-    sure: doubt ? chance((total(boardin, (n, e) => n * e.by) - total(boardout, (n, e) => n * e.by)) / Math.sqrt(doubt)) : null,
     effect,
+    sureOf,
   };
 }
 const surePct = (p) => Math.min(99, Math.max(1, Math.round(100 * p))) + "%",
@@ -1398,16 +1406,15 @@ const surePct = (p) => Math.min(99, Math.max(1, Math.round(100 * p))) + "%",
 const seated = (a) => a.filter((g) => seat === "Either" || g.play === (seat === "Play")),
   // Learned from every matchup, even when the page shows one.
   planFor = (foe, gs) => early && suggest(foe, gs);
-function planPanel(plan, top, foot = "") {
-  loadEarly();
-  if (!early) return earlyWait();
-  const { boardin, boardout } = (plan || top).g,
+// One plan in full. The suggested plan and every plan tried are shown this way.
+function planLists(g, data, key) {
+  const { boardin, boardout } = g,
     lines = (title, part, coming) => {
       const list = entries(part);
-      return `<div><h3><span>${title}</span>${plan && list.length ? `<span>Right call${tip("right", "Right call", "right-" + title)}</span>` : ""}</h3><ul>${
+      return `<div><h3><span>${title}</span>${list.length ? `<span>Right call${tip("right", "Right call", `right-${key}-${title}`)}</span>` : ""}</h3><ul>${
         list
           .map(([c, n]) => {
-            const e = plan && !isLand(c) && plan.effect(c),
+            const e = !isLand(c) && data.effect(c),
               p = e && (coming ? e.helps : 1 - e.helps);
             return `<li><b>${n}</b><span>${cardName(c)}</span>${
               e
@@ -1418,26 +1425,36 @@ function planPanel(plan, top, foot = "") {
           .join("") || '<li class="quiet">Nothing</li>'
       }</ul></div>`;
     },
-    thin = plan && [...Object.keys(boardin), ...Object.keys(boardout)].some((c) => !isLand(c) && plan.effect(c).level === "early"),
+    thin = [...Object.keys(boardin), ...Object.keys(boardout)].some((c) => !isLand(c) && data.effect(c).level === "early");
+  return `<div class="swap">${lines("Bring in", boardin, true)}${lines("Take out", boardout, false)}</div>
+    ${thin ? `<p class="quiet small">Faded numbers come from fewer than ${NEED} games with the card or without it.</p>` : ""}`;
+}
+const sureHtml = (g, data) => {
+  const p = data.sureOf(g);
+  return p === null ? "" : `<p class="sure"><b>${surePct(p)} sure</b><span>the cards going in beat the ones coming out</span></p>`;
+};
+function planPanel(data, top, foot = "") {
+  loadEarly();
+  if (!early) return earlyWait();
+  const g = data.g || top.g,
     swaps = (list) => list.map((t) => `${trade(t)} (${surePct(t.sure)} sure)`).join("; ");
-  return `<section class="plan"><div class="head"><div>${titled(plan ? "Suggested plan" : "Your best plan so far", plan ? "suggested" : "plan")}
+  return `<section class="plan"><div class="head"><div>${titled(data.g ? "Suggested plan" : "Your best plan so far", data.g ? "suggested" : "plan")}
       <p class="quiet">${
-        !plan
+        !data.g
           ? `None of your plans here fits your current list, so this is the one that went best: ${rec(top.b)} in ${plural(top.n, "match", "matches")}.`
-          : plan.made.length
-            ? `Your usual plan, changed where your games support it: ${swaps(plan.made)}.`
+          : data.made.length
+            ? `Your usual plan, changed where your games support it: ${swaps(data.made)}.`
             : "Your usual plan. Your games don't support changing it yet."
-      }</p></div>${plan && plan.sure !== null ? `<p class="sure"><b>${surePct(plan.sure)} sure</b><span>the cards going in beat the ones coming out</span></p>` : ""}</div>
-    <div class="swap">${lines("Bring in", boardin, true)}${lines("Take out", boardout, false)}</div>
-    ${thin ? `<p class="quiet small">Faded numbers come from fewer than ${NEED} games with the card or without it.</p>` : ""}
-    ${plan?.ideas.length ? `<p class="idea"><b>${plan.ideas.length > 1 ? "Ideas" : "Idea"} to test:</b> ${swaps(plan.ideas)}. Based on all your matchups.</p>` : ""}${foot}</section>`;
+      }</p></div>${sureHtml(g, data)}</div>
+    ${planLists(g, data, "main")}
+    ${data.ideas.length ? `<p class="idea"><b>${data.ideas.length > 1 ? "Ideas" : "Idea"} to test:</b> ${swaps(data.ideas)}. Based on all your matchups.</p>` : ""}${foot}</section>`;
 }
 
 // Every plan tried, told as how its deck differed from the one above.
 const PLANS = 5;
-function otherPlans(plan, top, rest) {
+function otherPlans(data, top, rest) {
   if (!early) return "";
-  const lead = (plan || top).g,
+  const lead = data.g || top.g,
     all = [top, ...rest],
     shown = by3.plans === "all" ? all : all.slice(0, PLANS),
     net = (g, c) => (g.boardin[c] || 0) - (g.boardout[c] || 0),
@@ -1447,15 +1464,27 @@ function otherPlans(plan, top, rest) {
         .filter(([, n]) => n > 0)
         .map(([c, n]) => `<span class="line">${n} ${cardName(c)}</span>`)
         .join(""),
-    rows = shown.map((p, i) => ({ p, i, more: differs(p, 1), fewer: differs(p, -1) }));
+    rows = shown.map((p, i) => {
+      // Named by its swaps, so it stays open when new matches reorder the list.
+      const key = JSON.stringify([p.g.boardin, p.g.boardout].map((d) => Object.entries(d).sort())),
+        open = by3.plan === key;
+      return {
+        p, i, key, open,
+        more: differs(p, 1),
+        fewer: differs(p, -1),
+        below: open && `<div class="plan"><div class="head"><p>${i ? `Plan ${i + 1}` : "Best so far"}: ${rec(p.b)} in ${plural(p.n, "match", "matches")}</p>${sureHtml(p.g, data)}</div>${planLists(p.g, data, "tried")}</div>`,
+      };
+    });
   return `<section class="block">${titled("Plans you've tried", "plan")}
-    <p class="quiet">Best first, and how each differed from the ${plan ? "suggested plan" : "plan above"}.</p>
+    <p class="quiet">Best first, and how each differed from the ${data.g ? "suggested plan" : "plan above"}. Pick one to see it in full.</p>
     ${table({
       id: "plans",
       label: "Plans you've tried",
+      cls: "folds",
       rows,
       cols: [
-        { label: "Plan", html: ({ p, i }) => (i ? `Plan ${i + 1}` : "Best so far") },
+        { label: "Plan", html: ({ i, key, open }) =>
+            `<button class="fold" id="tried-${i}" data-act="early" data-key="plan" data-v="${open ? "" : E(key)}" aria-expanded="${open}">${i ? `Plan ${i + 1}` : "Best so far"}</button>` },
         { label: "Wins", cls: "num", html: ({ p }) => rateHtml(p.b) },
         { label: "Matches", cls: "num", html: ({ p }) => p.n },
         { label: "Played more", cls: "split", html: (r) => r.more || `<span class="quiet">${r.fewer ? "Nothing" : "Same plan"}</span>` },
@@ -2102,7 +2131,7 @@ function hands() {
         html: ([k, a]) =>
           `${plural(k, "card")}<span class="quiet">, ${a[0].offers.length > 1 ? plural(a[0].offers.length - 1, "mulligan") : "no mulligan"}</span>`,
       },
-      { label: "Games", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length },
+      { label: "Games", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length.toLocaleString() },
       rateCol("Wins", ([, a]) => a),
       rateCol("On the play", ([, a]) => onPlay(a)),
       rateCol("On the draw", ([, a]) => onDraw(a)),
