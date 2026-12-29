@@ -66,6 +66,53 @@ def rank(cards, index, first):
     return top[1], scores
 
 
+def nearest(main, index):
+    """The archetype whose average list shares the most of this full deck."""
+    deck = Counter()
+    for name, n in main.items():
+        if key(name) not in basics:
+            deck[key(name)] += n
+    freq = Counter(k for a, b in index.values() for k in a)
+    # Lands and staples that many archetypes play say little.
+    wt = {k: 0.15 + math.log((len(index) + 1) / (1 + freq[k])) for k in deck}
+    whole = sum(wt[k] * n for k, n in deck.items())
+    if not whole or len(index) < 2:
+        return None
+    (best, name), (second, _) = sorted(
+        ((sum(wt[k] * min(n, a.get(k, 0)) for k, n in deck.items()) / whole, group)
+         for group, (a, b) in index.items()),
+        reverse=True,
+    )[:2]
+    return name if best >= 0.35 and best - second >= 0.05 else None
+
+
+def early(g):
+    """What each side did in its first turns, my draws and my final hand, or None.
+
+    Turns are each player's own: my turn 2 is the second turn I take. A spell cast
+    on the other player's turn belongs to the turn its caster took last.
+    """
+    turns, last, cast, drew = [0, 0], 0, [], []
+    for f in g["frames"]:
+        if f["turn"] and f["turn"] != last:
+            last = f["turn"]
+            turns[f["active"] - 1] += 1
+        for action, name, owner in f["events"]:
+            if not last or owner not in (1, 2) or name[0] in "#?":
+                continue
+            k = turns[owner - 1]
+            own = f["active"] == owner
+            # "Through turn 4" ends with that turn.
+            if action == "CastSpell" and 1 <= k <= 4 and (own or k < 4):
+                cast.append([owner, k, own, name])
+            elif action == "Draw" and owner == 1:
+                drew.append([max(k, 1), name])
+    if not last:
+        return None
+    left = [c for c in g["frames"][-1]["hand"] if c[0] not in "#?"]
+    return dict(turns=turns, cast=cast, drew=drew, left=left)
+
+
 def latest_database(folder):
     return max(
         (folder / "Downloads" / "Raw").glob("Raw_CardDatabase_*.mtga"),
@@ -181,6 +228,7 @@ def decode(mid, m, deck, player, names):
                 )
                 games.append(g)
                 ids = {}
+                tapped = set()
                 zones = {}
                 hand = []
                 turn = active = 0
@@ -214,7 +262,12 @@ def decode(mid, m, deck, player, names):
             for o in st.get("gameObjects", []):
                 if o.get("grpId") and o.get("instanceId"):
                     name = card(o["grpId"])
+                    if o.get("type") == "GameObjectType_Ability":
+                        # Ability numbers overlap card numbers, so name the source.
+                        source = names.get(o.get("objectSourceGrpId"))
+                        name = source + " ability" if source else f"#{o['grpId']}"
                     ids[o["instanceId"]] = (name, o.get("ownerSeatId"))
+                    (tapped.add if o.get("isTapped") else tapped.discard)(o["instanceId"])
                     if (
                         o.get("ownerSeatId") == 3 - me
                         and o.get("type") == "GameObjectType_Card"
@@ -258,22 +311,25 @@ def decode(mid, m, deck, player, names):
                         events.append(
                             [cat, n, 0 if not owner else 1 if owner == me else 2]
                         )
+            board = [
+                [
+                    i
+                    for (kind, _), lst in zones.items()
+                    if kind == "Battlefield"
+                    for i in lst
+                    if lookup(i)[1] == seat
+                ]
+                for seat in (me, 3 - me)
+            ]
             state = dict(
                 turn=turn,
                 active=1 if active == me else 2,
                 life=life[:],
                 hand=hand,
                 foe=len(zones.get(("Hand", 3 - me), [])),
-                board=[
-                    [
-                        lookup(i)[0]
-                        for (kind, _), lst in zones.items()
-                        if kind == "Battlefield"
-                        for i in lst
-                        if lookup(i)[1] == seat
-                    ]
-                    for seat in (me, 3 - me)
-                ],
+                board=[[lookup(i)[0] for i in side] for side in board],
+                # Positions in each side's board that are turned sideways.
+                tapped=[[n for n, i in enumerate(side) if i in tapped] for side in board],
                 stack=[
                     lookup(i)[0]
                     for (kind, _), lst in zones.items()

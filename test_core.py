@@ -2,7 +2,7 @@
 import json, os, tempfile, unittest, uuid
 from pathlib import Path
 
-from core import decode, segments
+from core import decode, early, segments
 from test_app import app  # test_app points LANTERN_HOME at a temporary folder first
 
 ME, FOE = 1, 2
@@ -181,6 +181,41 @@ class Basics(LogTests):
         self.assertEqual(game["seen"], ["Goblin"])
         self.assertIn(["PlayLand", "Goblin", 2],
                       [e for f in game["frames"] for e in f["events"]])
+
+    def test_early_turns_are_each_players_own(self):
+        frame = lambda turn, active, *events: dict(turn=turn, active=active, events=list(events))
+        got = early(dict(frames=[
+            frame(0, 2, ["Draw", "Bear", 1]),
+            frame(1, 2, ["CastSpell", "Goblin", 2]),
+            frame(2, 1, ["Draw", "Bolt", 1], ["Draw", "?", 0]),
+            frame(2, 1, ["CastSpell", "Bear", 1], ["CastSpell", "Duress", 2]),
+            *[frame(t, 2 if t % 2 else 1) for t in range(3, 9)],
+            frame(8, 1, ["CastSpell", "Negate", 2], ["CastSpell", "Island", 1]),
+            dict(frame(9, 2, ["CastSpell", "Bolt", 1]), hand=["Bear", "#12"]),
+        ]))
+        self.assertEqual(got["turns"], [4, 5])
+        self.assertEqual(got["drew"], [[1, "Bolt"]])
+        self.assertEqual(got["left"], ["Bear"])
+        # Turn 4 ends with the turn: neither player's later reply counts.
+        self.assertEqual(got["cast"], [[2, 1, True, "Goblin"], [1, 1, True, "Bear"],
+                                       [2, 1, False, "Duress"], [1, 4, True, "Island"]])
+        self.assertIsNone(early(dict(frames=[])))
+
+    def test_table_state(self):
+        log = Log().connect().start().offer(HAND).turn(1, FOE).foe_plays(6)
+        i = log.next_id - 1
+        def show(tapped, *more):
+            log.gre(dict(gameStateMessage=dict(gameObjects=[
+                dict(instanceId=i, grpId=6, ownerSeatId=FOE, type="GameObjectType_Card",
+                     **(dict(isTapped=True) if tapped else {})), *more],
+                zones=[dict(type="ZoneType_Stack", objectInstanceIds=[m["instanceId"] for m in more])])))
+        # Ability numbers overlap card numbers: this one is not a Bolt.
+        show(True, dict(instanceId=900, grpId=3, ownerSeatId=FOE,
+                        type="GameObjectType_Ability", objectSourceGrpId=6))
+        show(False, dict(instanceId=901, grpId=3, ownerSeatId=FOE, type="GameObjectType_Ability"))
+        frames = self.one(log.over(ME, match=ME).lines)["games"][0]["frames"]
+        self.assertEqual([(f["tapped"], f["stack"]) for f in frames if f["stack"]],
+                         [([[], [0]], ["Goblin ability"]), ([[], []], ["#3"])])
 
     def test_two_matches_in_one_file_stay_separate(self):
         a = Log().title("First").connect().play(ME, match=ME)

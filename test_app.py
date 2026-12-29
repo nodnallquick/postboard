@@ -7,7 +7,9 @@ import app
 import hashlib, io, json
 import updates
 from unittest.mock import patch
-import socket
+import re, socket, threading
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 
 def sample():
@@ -183,6 +185,38 @@ class Tests(unittest.TestCase):
         app.ingest([new], True, "You")
         self.assertEqual(app.api("match", new)["arch"], "Alpha")
         self.assertEqual(app.api("match", a), saved)
+
+    def test_own_decks_group_by_archetype(self):
+        def play(title, main, event="Ladder"):
+            x = sample()
+            x.update(deck=title, main=main, side={}, event=event)
+            for g in x["games"]:
+                g.update(boardin={}, boardout={})
+            app.ingest([x], True, "You")
+            return x["id"]
+
+        def own():
+            return {x["id"]: x["own"] for x in app.api("state", {})["rows"]}
+
+        gears = play("Gears", {"Relic": 4, "Synth": 4, "Island": 20})
+        tuned = play("Gears", {"Relic": 1, "Odd": 9, "Island": 18})
+        other = play("Relics v2", {"Relic": 4, "Synth": 3, "Island": 21})
+        brew = play("Brew", {"Odd": 4, "Strange": 4})
+        old = play("Old", {"Relic": 4, "Synth": 4, "Island": 20, "X": 1}, "HistoricRanked")
+        self.assertEqual(own()[gears], "Gears")
+        decks = {"Artifacts": [{"relic": 4, "synth": 4}, {}], "Burn": [{"bolt": 4}, {}]}
+        app.put("standard", dict(day="2026-12-29", fetched=0, decks=decks))
+        got = own()
+        self.assertEqual([got[i] for i in (gears, tuned, other, brew, old)],
+                         ["Artifacts", "Artifacts", "Artifacts", "Brew", "Old"])
+        # Later averages don't move decks that already have an archetype.
+        app.put("standard", dict(day="2027-01-05", fetched=0, decks={
+            "Renamed": decks["Artifacts"], "Burn": decks["Burn"]}))
+        self.assertEqual(own(), got)
+        change = dict(author="You", deck="Gears", name="Mine")
+        self.assertEqual(app.api("archetype", change), "Mine")
+        self.assertEqual([own()[i] for i in (gears, tuned, other)], ["Mine", "Mine", "Artifacts"])
+        self.assertEqual(app.api("archetype", dict(change, name=" ")), "Artifacts")
 
     def test_monthly_parser(self):
         m = app.mtgdecks
@@ -397,6 +431,25 @@ class StartupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.startup.enable()
 
+    def test_page_files_are_served(self):
+        with app.Server(("127.0.0.1", 0), app.Handler) as server:
+            host = "127.0.0.1:%d" % server.server_port
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+            self.use(app, "HOST", host)
+            with urlopen("http://" + host + "/") as r:
+                page = r.read().decode()
+            self.assertIn(app.TOKEN, page)
+            linked = set(re.findall(r'(?:href|src)="(/[^"]+)"', page))
+            self.assertEqual(linked, set(app.ASSETS))
+            for path in linked:
+                with urlopen("http://" + host + path) as r:
+                    self.assertTrue(r.headers["Content-Type"].startswith(app.ASSETS[path]))
+                    self.assertTrue(r.read())
+            with self.assertRaises(HTTPError):
+                urlopen("http://" + host + "/app.py")
+            server.shutdown()
+
     def test_second_copy_exits(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
@@ -411,6 +464,146 @@ class StartupTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     runpy.run_path(app.__file__, run_name="__main__")
             browser.assert_not_called()
+
+
+class ShareTests(unittest.TestCase):
+    """Two players' copies are two data folders sharing one synced folder."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        for name in ("a", "b", "group", "other"):
+            (Path(self.dir.name) / name).mkdir()
+        self.schema = "\n".join(r[0] + ";" for r in self.read_schema())
+        for who in ("a", "b"):
+            with contextlib.closing(sqlite3.connect(self.at(who) / "matches.sqlite")) as c:
+                c.executescript(self.schema)
+
+    def read_schema(self):
+        with app.conn() as c:
+            return c.execute("select sql from sqlite_master where sql is not null").fetchall()
+
+    def at(self, name):
+        return Path(self.dir.name) / name
+
+    @contextlib.contextmanager
+    def player(self, who):
+        fresh = dict(HOME=self.at(who), share_seen={}, share_wrote={}, share_state={})
+        with patch.multiple(app, **fresh):
+            yield
+
+    def join(self, name, folder="group", full=False):
+        return app.api("share", dict(name=name, folder=str(self.at(folder)), full=full))
+
+    def test_matches_reach_the_group_and_only_the_group(self):
+        ours, theirs = sample(), sample()
+        with self.player("a"):
+            app.ingest([ours], True, "You")
+            self.assertEqual(self.join("Ann")["groups"][0]["people"], [])
+            self.join("Ann", "other")
+        with self.player("b"):
+            app.ingest([theirs, opposite(ours)], True, "You")
+            self.assertEqual(self.join("Bob")["groups"][0]["people"], ["Ann"])
+            got = {(x["id"], x["seat"]): x["author"] for x in app.listing()}
+            self.assertEqual(got[ours["id"], 1], "Ann")
+            self.assertEqual(len(got), 3)
+        with self.player("a"):
+            app.share_now()
+            self.assertEqual({x["author"] for x in app.listing()}, {"You", "Bob"})
+        # Only my own seat goes out, never a friend's matches.
+        for p in self.at("other").iterdir():
+            self.assertEqual([x["id"] for x in app.share.read(p)["matches"]], [ours["id"]])
+
+    def test_hands_stay_out_until_included(self):
+        x = sample()
+        x["games"][0]["frames"] = [dict(turn=1, active=1, life=[20, 20], hand=["Island"], foe=7,
+                                        board=[[], []], stack=[], events=[], ms=0)]
+        with self.player("a"):
+            app.ingest([x], True, "You")
+            self.join("Ann")
+        with self.player("b"):
+            self.join("Bob")
+            self.assertEqual(app.api("match", x)["games"][0]["kept"], [])
+        with self.player("a"):
+            self.join("Ann", full=True)
+        with self.player("b"):
+            app.share_now()
+            self.assertEqual(app.api("match", x)["games"][0]["kept"], ["Island"])
+
+    def test_bad_files_do_not_block_good_ones(self):
+        good, bad = sample(), dict(sample(), main={"Island": "<b>"})
+        app.share.write(self.at("group"), "Ann", "a" * 12, dict(
+            version=1, name="Ann", full=False, matches=[bad, "junk", good]))
+        (self.at("group") / f"PostBoard-Cy-{'c' * 12}.postboard").write_bytes(b"half a file")
+        app.share.write(self.at("group"), "Ann", "d" * 12, dict(
+            version=1, name="Ann", full=False, matches=[sample()]))
+        with self.player("b"):
+            group, = self.join("Bob")["groups"]
+            self.assertEqual(group["people"], ["Ann", "Ann 2"])
+            self.assertIn("can't be read yet", group["problem"])
+            self.assertEqual(len(app.listing()), 2)
+
+    def test_leaving_removes_my_file_and_offline_folders_wait(self):
+        with self.player("a"):
+            app.ingest([sample()], True, "You")
+            self.join("Ann")
+            self.join("Annie")
+            self.assertEqual(len(list(self.at("group").iterdir())), 1)
+            self.at("group").rename(self.at("away"))
+            app.share_now()
+            self.assertIn("can't open", app.share_view()["groups"][0]["problem"])
+            self.at("away").rename(self.at("group"))
+            app.share_now()
+            self.assertEqual(app.share_view()["groups"][0]["problem"], "")
+            self.assertTrue(app.api("unshare", dict(folder=str(self.at("group"))))["removed"])
+            self.assertEqual(list(self.at("group").iterdir()), [])
+            with self.assertRaises(ValueError):
+                app.api("share", dict(name="Ann", folder="relative", full=False))
+
+
+class CardTests(unittest.TestCase):
+    CARD = dict(name="Made Up // Other Half", colors=["U"], mana_cost="{1}{U} // {2}",
+                cmc=2.0, type_line="Creature", rarity="rare", artist="Someone",
+                image_uris=dict(art_crop=app.cards.IMAGES + "a.jpg"))
+
+    def answer(self, *cards):
+        return patch.object(app.cards, "urlopen", side_effect=lambda *a, **k: io.BytesIO(
+            json.dumps(dict(data=list(cards))).encode()))
+
+    def test_details_are_asked_for_once(self):
+        with self.answer(self.CARD) as web:
+            first = app.card_details(["Made Up", "Not A Card", "#123"])
+            again = app.card_details(["Made Up", "Not A Card"])
+        self.assertEqual(first, again)
+        self.assertEqual(web.call_count, 1)
+        sent = json.loads(web.call_args.args[0].data)
+        self.assertEqual(sent, {"identifiers": [{"name": "Made Up"}, {"name": "Not A Card"}]})
+        self.assertEqual(list(first), ["Made Up"])
+        self.assertEqual((first["Made Up"]["cost"], first["Made Up"]["colors"]), ("{1}{U}", ["U"]))
+        self.assertNotIn("url", first["Made Up"])
+
+    def test_a_name_on_the_back_keeps_its_own_side(self):
+        side = lambda name, kind: dict(name=name, type_line=kind, image_uris=dict(
+            normal=app.cards.IMAGES + kind + ".jpg"))
+        card = dict(name="Day // Night", card_faces=[side("Day", "Saga"), side("Night", "Creature")])
+        with self.answer(card):
+            got = app.cards.lookup(["Day", "Night"])
+        self.assertEqual({n: (c["type"], c["scan"][-12:]) for n, c in got.items()},
+                         {"Day": ("Saga", got["Day"]["scan"][-12:]), "Night": ("Creature", "Creature.jpg")})
+        self.assertTrue(got["Day"]["scan"].endswith("Saga.jpg"))
+
+    def test_art_is_kept_and_only_from_scryfall(self):
+        with self.answer(self.CARD | dict(name="Pictured")):
+            art = app.card_details(["Pictured"])["Pictured"]["art"]
+        with patch.object(app.cards, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b"\xff\xd8x")) as web:
+            self.assertEqual(app.card_art(art), app.card_art(art))
+        self.assertEqual(web.call_count, 1)
+        with self.assertRaises(ValueError):
+            app.card_art("../matches")
+        elsewhere = app.cards.describe(self.CARD | dict(image_uris=dict(art_crop="http://127.0.0.1/a.jpg")))
+        self.assertEqual(elsewhere["url"], "")
+        with self.assertRaises(ValueError):
+            app.cards.picture("http://127.0.0.1/a.jpg")
 
 
 class UpdateTests(unittest.TestCase):

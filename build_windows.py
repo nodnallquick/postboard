@@ -32,7 +32,10 @@ def smoke_test(exe):
                     time.sleep(0.5)
             else:
                 raise TimeoutError("PostBoard did not start")
-            assert "Set up PostBoard" in page
+            # Every file the page loads must be inside the executable.
+            for path in re.findall(r'(?:href|src)="(/[^"]+)"', page):
+                with urlopen(base + path, timeout=5) as response:
+                    assert response.read()
             token = re.search(r'"X-Lantern": "([a-f0-9]+)"', page)[1]
 
             def post(endpoint):
@@ -67,7 +70,9 @@ if __name__ == "__main__":
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--onefile", "--windowed",
         "--name", "PostBoard", "--icon", "PostBoard.ico", "--noupx",
-        "--add-data", "index.html:.", "--add-data", "PostBoard.svg:.",
+        "--add-data", "index.html:.", "--add-data", "styles.css:.",
+        "--add-data", "ui.js:.", "--add-data", "Archivo.woff2:.",
+        "--add-data", "PostBoard.svg:.", "--add-data", "Archivo-OFL.txt:.",
         "--add-data", "build/version.txt:.", "app.py",
     ], check=True)
     smoke_test(Path("dist/PostBoard.exe").resolve())
