@@ -87,7 +87,7 @@ def nearest(main, index):
 
 
 def early(g):
-    """What each side did in its first turns, or None without a replay.
+    """What each side did in its first turns, my draws and my final hand, or None.
 
     Turns are each player's own: my turn 2 is the second turn I take. A spell cast
     on the other player's turn belongs to the turn its caster took last.
@@ -105,9 +105,12 @@ def early(g):
             # "Through turn 4" ends with that turn.
             if action == "CastSpell" and 1 <= k <= 4 and (own or k < 4):
                 cast.append([owner, k, own, name])
-            elif action == "Draw" and owner == 1 and k <= 8:
+            elif action == "Draw" and owner == 1:
                 drew.append([max(k, 1), name])
-    return dict(turns=turns, cast=cast, drew=drew) if last else None
+    if not last:
+        return None
+    left = [c for c in g["frames"][-1]["hand"] if c[0] not in "#?"]
+    return dict(turns=turns, cast=cast, drew=drew, left=left)
 
 
 def latest_database(folder):

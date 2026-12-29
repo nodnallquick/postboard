@@ -191,10 +191,11 @@ class Basics(LogTests):
             frame(2, 1, ["CastSpell", "Bear", 1], ["CastSpell", "Duress", 2]),
             *[frame(t, 2 if t % 2 else 1) for t in range(3, 9)],
             frame(8, 1, ["CastSpell", "Negate", 2], ["CastSpell", "Island", 1]),
-            frame(9, 2, ["CastSpell", "Bolt", 1]),
+            dict(frame(9, 2, ["CastSpell", "Bolt", 1]), hand=["Bear", "#12"]),
         ]))
         self.assertEqual(got["turns"], [4, 5])
         self.assertEqual(got["drew"], [[1, "Bolt"]])
+        self.assertEqual(got["left"], ["Bear"])
         # Turn 4 ends with the turn: neither player's later reply counts.
         self.assertEqual(got["cast"], [[2, 1, True, "Goblin"], [1, 1, True, "Bear"],
                                        [2, 1, False, "Duress"], [1, 4, True, "Island"]])

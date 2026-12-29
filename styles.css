@@ -612,6 +612,82 @@ thead [aria-sort="ascending"] button::after {
   rotate: 180deg;
 }
 
+/* A question mark that explains the stat beside it. The mark is small and quiet; the
+   target around it is 24px. */
+.tip {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  vertical-align: middle;
+  cursor: help;
+}
+.tip span {
+  display: grid;
+  place-items: center;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.tip:hover,
+.tip:focus-visible,
+.tip[aria-describedby] {
+  background: none;
+  color: var(--ink);
+}
+/* The sort arrow sits between a label and its question mark. */
+thead button + .tip {
+  margin-left: 0.625rem;
+}
+thead .tip::after {
+  content: none;
+}
+/* The 0–100% scale fills its column, so its question mark waits in the gutter. */
+.axis ~ .tip {
+  position: absolute;
+  right: -0.25rem;
+  bottom: calc(50% - 0.75rem);
+}
+thead th:has(> .axis) {
+  position: relative;
+}
+.asked {
+  display: flex;
+  align-items: center;
+}
+.titled {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.titled h2 {
+  margin: 0;
+}
+.tipbox {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(21rem, calc(100vw - 1rem));
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-panel);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--float);
+  font-size: var(--t-body);
+  line-height: 1.45;
+}
+
 /* A win rate with the record behind it. Thin samples step back. */
 .rate b {
   display: inline-block;
@@ -706,6 +782,9 @@ thead [aria-sort="ascending"] button::after {
 .heat b + span {
   color: var(--ink-2);
   font-size: var(--t-small);
+}
+td.heat b + span {
+  color: var(--ink);
 }
 td.heat {
   position: relative;
@@ -1950,6 +2029,10 @@ dialog::backdrop {
 
 @media (max-width: 45rem) {
   .legend-row {
+    display: block;
+    text-align: right;
+  }
+  .legend-row > :not(:last-child) {
     display: none;
   }
   .decks > li {

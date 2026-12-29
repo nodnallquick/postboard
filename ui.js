@@ -53,7 +53,7 @@ const PAGES = {
     sideboard: "Sideboard",
     early: "Early turns",
     matches: "Matches",
-    hands: "Opening hands",
+    hands: "Hands",
     list: "Deck list",
   },
   TABS = { ...PAGES, ...DECK },
@@ -190,7 +190,6 @@ async function load(auto = false) {
   if (auto && state && data === shown) loadCards();
   if (busy || (auto && data === shown)) return;
   shown = data;
-  early = null;
   state = next;
   const versions = new Map();
   state.rows.forEach((x, i) => (x.i = i));
@@ -270,6 +269,7 @@ function shift(g1, post) {
 
 const shiftCol = (of) => ({
     label: '<span class="axis" aria-hidden="true"><span>0%</span><span>Even</span><span>100%</span></span><span class="sr">Game 1 to postboard</span>',
+    help: "Game 1 to postboard",
     html: (r) => shift(game1(of(r)), postboard(of(r))),
   }),
   KEY1 = '<span class="key">Game 1</span>',
@@ -319,6 +319,126 @@ function cards(list) {
     .join("")}</ul>`;
 }
 
+/* Explanations ---------------------------------------------------------- */
+
+// What each number means, in plain words. Tables look up their column labels here,
+// as "table.Label" first and then "Label", so a stat reads the same everywhere.
+const HELP = {
+  "Match win rate": "Out of every 100 matches, how many you'd win at this pace. Best-of-three counts once, whoever wins the most games. The small number is wins, then losses.",
+  "Match wins": "The share of whole matches you won. The small number is wins, then losses. 50% is even.",
+  "Game 1": "How often you win the first game, before anyone changes their deck. It shows how your main deck does on its own.",
+  Postboard: "How often you win games 2 and 3, after both players swap in sideboard cards. Higher than game 1 means your sideboarding is helping.",
+  "Game 1 to postboard": "Your win rate before and after sideboarding on one line, from 0% on the left to 100% on the right. The round mark is game 1 and the diamond is games 2 and 3. Diamond further right is good.",
+  "Recent matches": "Your latest matches, newest on the right. A green bar above the line is a win. A red bar below it is a loss.",
+  Play: "Your win rate in the games where you took the first turn.",
+  Draw: "Your win rate in the games where your opponent went first and you drew the extra card.",
+  "On the play": "Your win rate in the games where you took the first turn.",
+  "On the draw": "Your win rate in the games where your opponent went first and you drew the extra card.",
+  All: "Your win rate across all of these games, whoever went first.",
+  "All decks": "Your win rate against this opponent with all your decks added together.",
+  "All archetypes": "Your win rate against this opponent with all your archetypes added together.",
+  Matches: "How many matches this row is based on. The more there are, the more you can trust it.",
+  Games: "How many games this row is based on. The more there are, the more you can trust it.",
+  "phases.Games": "Game 1 is before sideboarding. Postboard is games 2 and 3, after it.",
+  "recent.Games": "Each square is one game, in order. W is a win and L is a loss.",
+  "matches.Games": "Each square is one game, in order. W is a win and L is a loss.",
+  Wins: "The share of these games you won. The small number is wins, then losses.",
+  plan: "The cards you swapped in and out that have won most often against this deck. It needs three matches with the same swaps before PostBoard suggests it.",
+  impact: "Compares postboard games where you had drawn the card by your turn 5 with games where you brought it in but hadn't. If you win more often when you draw it, it's probably doing its job. It can't show whether the card you took out would have done just as well.",
+  "Brought in": "How many of these games you swapped this card in for.",
+  "Drew it": "Your win rate when you had this card by your turn 5.",
+  "Didn't draw it": "Your win rate when it was in your deck but hadn't turned up by your turn 5.",
+  "Does it help?": "How sure PostBoard is that you win more, or less, when you draw this card. 50% sure would be a coin flip. It gives no answer until there are 10 games with it and 10 without, and none under 80%.",
+  "Win rate": "The share of these games you won, then wins and losses. Green or red means clearly above or below your usual win rate here. Sorting goes easy on small numbers, so 3–0 doesn't jump to the top.",
+  "Likely range": "A few games can mislead, so this shows where your real win rate probably sits. The dot is your record so far, the bar is the likely range, and the thin line is your usual win rate here. A shorter bar means a surer answer.",
+  Evidence: "How seriously to take the row. Too early: fewer than 20 games. No clear difference: about your usual win rate. Worth watching: a gap that could still be luck. Strong: 50 or more games and unlikely to be luck.",
+  mana: "Adds up the printed cost of every spell each player cast through their own turn 4, then compares the two. Ahead usually means you used your turns better. Free, discounted and X spells count at their printed cost, so those can be off.",
+  first: "How your games went depending on what you did that turn. Open a row to see the exact cards. A play that wins often may just come from good hands, so treat it as a hint.",
+  seen: "For each card, the chance of having it by that turn, beside how you did in games where you had none, one, or two or more. Drawing cards is luck, so this shows which cards you win with, not what to do.",
+  "In deck": "Copies in your latest main deck. Side means it's only in the sideboard. Cut means you no longer play it.",
+  "1+ on the play": "The chance of having at least one copy by that turn when you go first. It's exact math from your deck list: seven cards, then one draw a turn, with no mulligans.",
+  "1+ on the draw": "The chance of having at least one copy by that turn when you go second, which gives you one more card.",
+  "2+ on the play": "The chance of having two or more copies by that turn when you go first. Useful for cards you only want one of.",
+  "Won with none": "Your win rate in games where you hadn't seen this card by that turn, though it was in your deck.",
+  "With 1": "Your win rate in games where you'd seen exactly one copy by that turn.",
+  "With 2+": "Your win rate in games where you'd seen two or more copies by that turn. Lower than With 1 can mean extra copies are weak.",
+  theirs: "What this deck tends to do on each of its first four turns, from the games you've recorded. Use it to plan which answers to keep.",
+  "theirs.turn": "How often they cast this card on that turn, out of the games that got that far. 4 of 12 means it happened in 4 of 12 games.",
+  "sizes.Kept": "How many cards you started with. Each mulligan costs you one card.",
+  lands: "How you did with each number of lands in a seven-card hand you kept. It helps you judge which hands are worth keeping.",
+  "cards.Kept": "How many games you started with this card in hand.",
+  "Wins with": "Your win rate when this card was in your starting hand.",
+  "Wins without": "Your win rate when you started without it.",
+  Difference: "Win rate with the card in your starting hand, minus without it. +10 means you won 10 more games in every 100 with it. Small samples swing a lot.",
+  "In first seven": "Your win rate when this card was in the first seven cards you were dealt, whether you kept them or not.",
+  left: "How often each card was still in your hand when the game ended. A high number can mean it's too slow, too situational, or one copy too many.",
+  Drawn: "How many copies you drew across all of these games, starting hands included.",
+  "Left in hand": "Copies you never used, out of all you drew. 28 of 90 means 28 of the 90 you drew were still in hand at the end.",
+  "In wins": "The same count, only in games you won. Cards left over here often just weren't needed.",
+  "In losses": "The same count, only in games you lost. High here is the warning sign: the card was stuck when you needed help.",
+  "measure.match": "Each cell is the share of whole matches you won with that deck against that opponent.",
+  "measure.game1": "Each cell is how often you won the first game, before sideboarding.",
+  "measure.post": "Each cell is how often you won games 2 and 3, after sideboarding.",
+  "measure.play": "Each cell is your win rate in games where you went first.",
+  "measure.draw": "Each cell is your win rate in games where your opponent went first.",
+};
+// A question mark that explains the stat beside it on hover, focus or tap.
+const tip = (key, name = key, id = key) =>
+    HELP[key]
+      ? `<button type="button" class="tip" id="tip-${E(id).replace(/\W+/g, "-")}" data-tip="${E(key)}" aria-label="What ${E(name)} means"><span aria-hidden="true">?</span></button>`
+      : "",
+  words = (html) => html.replace(/<[^>]*>/g, " ").trim(),
+  titled = (title, key) => `<div class="titled"><h2>${title}</h2>${tip(key, words(title))}</div>`;
+
+let tipFor = null,
+  tipWait = 0;
+function showTip(at) {
+  clearTimeout(tipWait);
+  if (tipFor === at) return;
+  hideTip();
+  const box = $("tip");
+  tipFor = at;
+  box.textContent = HELP[at.dataset.tip];
+  at.setAttribute("aria-describedby", "tip");
+  box.showPopover();
+  const a = at.getBoundingClientRect(),
+    b = box.getBoundingClientRect(),
+    edge = 8,
+    left = Math.max(edge, Math.min(a.left + a.width / 2 - b.width / 2, document.documentElement.clientWidth - b.width - edge)),
+    above = a.top - b.height - 4;
+  box.style.left = left + "px";
+  box.style.top = (above >= edge ? above : a.bottom + 4) + "px";
+}
+function hideTip() {
+  clearTimeout(tipWait);
+  if (!tipFor) return;
+  tipFor.removeAttribute("aria-describedby");
+  tipFor = null;
+  $("tip").hidePopover();
+}
+document.addEventListener("pointerover", (e) => {
+  const at = e.target.closest?.(".tip");
+  if (at && e.pointerType === "mouse") showTip(at);
+  else if (tipFor && e.target.closest?.("#tip")) clearTimeout(tipWait);
+  else if (tipFor && e.pointerType === "mouse") {
+    // Long enough to move the pointer onto the explanation.
+    clearTimeout(tipWait);
+    tipWait = setTimeout(() => document.activeElement !== tipFor && hideTip(), 150);
+  }
+});
+document.addEventListener("focusin", (e) => (e.target.matches(".tip:focus-visible") ? showTip(e.target) : hideTip()));
+document.addEventListener("click", (e) => {
+  const at = e.target.closest?.(".tip");
+  if (at) showTip(at);
+  else if (!e.target.closest?.("#tip")) hideTip();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !tipFor) return;
+  e.preventDefault();
+  hideTip();
+});
+document.addEventListener("scroll", hideTip, true);
+
 /* Tables ---------------------------------------------------------------- */
 
 // cols: {label, html(row), sort?(row), cls?, asc?}. The first is the row header.
@@ -340,6 +460,11 @@ function table({ id, label, cols, rows, sort, foot, cls = "", max = Infinity }) 
       return flip * (typeof x === "string" ? x.localeCompare(y) : x - y);
     });
   }
+  const help = (c, i) => {
+    const name = words(c.label),
+      key = c.help || (`${id}.${name}` in HELP ? `${id}.${name}` : name);
+    return tip(key, name, `${id}-${i}`);
+  };
   const line = (r) =>
     `<tr>${cols
       .map((c, i) =>
@@ -359,7 +484,7 @@ function table({ id, label, cols, rows, sort, foot, cls = "", max = Infinity }) 
                 s && i === s.col ? !s.asc : !!c.asc
               }">${c.label}</button>`
             : c.label
-        }</th>`,
+        }${c.cls?.includes("deckcol") ? "" : help(c, i)}</th>`,
     )
     .join("")}</tr></thead><tbody>${rows.slice(0, max).map(line).join("")}</tbody>${
     foot ? `<tfoot>${line(foot)}</tfoot>` : ""
@@ -455,6 +580,7 @@ function render() {
         here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
   }
   reach();
+  if (tipFor && !tipFor.isConnected) hideTip();
   if (id && at !== document.body && !at.isConnected && $(id)) {
     $(id).focus({ preventScroll: true });
     if (caret !== null) $(id).setSelectionRange(caret, caret);
@@ -577,7 +703,7 @@ function decks() {
 
 // Decks or archetypes on shared columns, so they compare straight down the page.
 function rows(list, kind = by) {
-  return `<div class="legend-row"><span>Recent matches</span><span class="ends">${KEY1}${KEY2}</span><span>Match wins</span></div>
+  return `<div class="legend-row"><span>Recent matches${tip("Recent matches")}</span><span class="ends">${KEY1}<span>${KEY2}${tip("Game 1 to postboard")}</span></span><span>Match wins${tip("Match wins")}</span></div>
   <ul class="decks">${[...list]
     .sort((a, b) => ORDERS[order].by(b[1]) - ORDERS[order].by(a[1]))
     .map(([name, a], i) => {
@@ -800,7 +926,7 @@ function overview() {
       `<tr><th scope="row">${name}</th><td>${marks}</td>${cell(a)}${cell(onPlay(a))}${cell(onDraw(a))}</tr>`,
     of = ([, a]) => games(a);
   return `<div class="lead">
-      <div><h2>${foe ? "Against " + E(foe) : "Match win rate"}</h2>
+      <div>${titled(foe ? "Against " + E(foe) : "Match win rate", "Match win rate")}
         <b class="figure${verdict(pool)}">${pct(pool)}</b>
         <span>${rec(pool)} in ${plural(pool.length, "match", "matches")}</span>
         ${form(pool, 30)}
@@ -808,8 +934,8 @@ function overview() {
       </div>
       <div class="phases"><h2>${headline(g1, post)}</h2>
         <div class="scroll"><table aria-label="Game win rate by phase and seat">
-          <thead><tr><th scope="col">Games</th><th scope="col">${shiftCol().label}</th>
-            <th scope="col" class="num">All</th><th scope="col" class="num">On the play</th><th scope="col" class="num">On the draw</th></tr></thead>
+          <thead><tr><th scope="col">Games${tip("phases.Games", "Games")}</th><th scope="col">${shiftCol().label}${tip("Game 1 to postboard", undefined, "phases-shift")}</th>
+            ${["All", "On the play", "On the draw"].map((k) => `<th scope="col" class="num">${k}${tip(k, k, "phases-" + k)}</th>`).join("")}</tr></thead>
           <tbody>${row(KEY1, g1, shift(g1, []))}${row(KEY2, post, shift([], post))}${row("All games", gs, "")}</tbody>
         </table></div>
       </div>
@@ -818,7 +944,7 @@ function overview() {
       foe
         ? (post.length && !UNREAD.includes(foe)
             ? (({ top, best }) => planHtml(top, best))(rankPlans(post))
-            : "") + `<div class="block"><h2>Matches</h2>${matchTable("recent", pool)}</div>`
+            : "") + (UNREAD.includes(foe) ? "" : theirPlays(foe)) + `<div class="block"><h2>Matches</h2>${matchTable("recent", pool)}</div>`
         : `<div class="block"><div class="head"><h2>Most played matchups</h2><a href="#matchups">All matchups</a></div>${table({
       id: "top",
       label: "Most played matchups",
@@ -871,12 +997,12 @@ function matrix() {
   const [name, of] = MEASURES[measure],
     decks = groups(pool, (x) => x.deck),
     seat = (r, deck) => r[1].filter((x) => x.deck === deck);
-  return `<div class="segmented" role="group" aria-label="Show">${Object.entries(MEASURES)
+  return `<div class="asked"><div class="segmented" role="group" aria-label="Show">${Object.entries(MEASURES)
     .map(
       ([k, [label]]) =>
         `<button id="measure-${k}" data-act="measure" data-measure="${k}" aria-pressed="${measure === k}">${label}</button>`,
     )
-    .join("")}</div>
+    .join("")}</div>${tip("measure." + measure, name, "measure")}</div>
   <div class="matrix">${table({
     id: "matrix",
     label: name + " by opponent and deck",
@@ -995,10 +1121,100 @@ function rankPlans(list) {
     top = best || plans[0];
   return { best, top, rest: plans.filter((p) => p !== top) };
 }
-const planHtml = (top, best) => `<section class="plan"><div class="head"><h2>${best ? "Suggested sideboard plan" : "Best sideboard plan so far"}</h2>
+const planHtml = (top, best) => `<section class="plan"><div class="head">${titled(best ? "Suggested sideboard plan" : "Best sideboard plan so far", "plan")}
     <span>${rateHtml(top.b)} in ${plural(top.n, "match", "matches")}</span></div>
     ${best ? "" : `<p class="quiet">A suggestion needs three matches with the same plan.</p>`}
     ${swap(top.g)}</section>`;
+
+// Chance that the first group's true win rate beats the second's. Each starts at the
+// overall rate as if from 25 games, and both curves are summed over a fine grid.
+function surer(a, b, base) {
+  const STEPS = 4000,
+    curve = (g) => {
+      const x = wins(g) + 25 * base - 1,
+        y = g.length - wins(g) + 25 * (1 - base) - 1,
+        logs = Array.from({ length: STEPS }, (_, i) => {
+          const p = (i + 0.5) / STEPS;
+          return x * Math.log(p) + y * Math.log(1 - p);
+        }),
+        top = logs.reduce((m, v) => Math.max(m, v), -Infinity),
+        d = logs.map((v) => Math.exp(v - top)),
+        sum = d.reduce((m, v) => m + v, 0);
+      return d.map((v) => v / sum);
+    },
+    one = curve(a),
+    two = curve(b);
+  let below = 0,
+    p = 0;
+  for (let i = 0; i < STEPS; i++) {
+    p += one[i] * (below + two[i] / 2);
+    below += two[i];
+  }
+  return p;
+}
+
+/* Which sideboard cards help: games where a card you brought in had turned up by your
+   turn 5, against games where it hadn't. It covers every opponent in view, because one
+   matchup alone has too few games. */
+const NEED = 10;
+function impact(post) {
+  loadEarly();
+  const head = titled("Which sideboard cards help", "impact");
+  if (!early) return `<section class="block">${head}${earlyWait()}</section>`;
+  const base = rate(post),
+    by = new Map();
+  for (const g of post) {
+    const e = earlyOf(g);
+    if (!e || e.turns[0] < 5 || !g.kept.length) continue;
+    const had = new Set([...g.kept, ...e.drew.filter(([k]) => k <= 5).map((d) => d[1])]);
+    for (const c of Object.keys(g.boardin)) {
+      if (!by.has(c)) by.set(c, { c, drew: [], not: [], main: false });
+      const r = by.get(c);
+      r[had.has(c) ? "drew" : "not"].push(g);
+      // A main deck copy looks the same once drawn.
+      r.main ||= !!g.x.main[c];
+    }
+  }
+  const rows = [...by.values()].map((r) => {
+      const short = Math.min(r.drew.length, r.not.length) < NEED,
+        p = r.main || short || !(base > 0 && base < 1) ? null : surer(r.drew, r.not, base);
+      return { ...r, short, p, sure: p === null ? null : Math.max(p, 1 - p) };
+    }),
+    more = (n, what) => (n < NEED ? `${NEED - n} more ${what}` : ""),
+    say = (r) => {
+      if (r.main) return '<span class="quiet">Can\'t tell, main deck has copies too</span>';
+      if (r.short)
+        return `<span class="quiet">Too early, needs ${[more(r.drew.length, "with it"), more(r.not.length, "without")].filter(Boolean).join(" and ")}</span>`;
+      if (r.sure === null || r.sure < 0.8) return '<span class="quiet">No clear difference</span>';
+      const up = r.p > 0.5;
+      return `<b class="${up ? "good" : "bad"}">${r.sure >= 0.95 ? "Very likely" : "Probably"} ${up ? "helps" : "hurts"}</b>, ${Math.min(99, Math.round(100 * r.sure))}% sure`;
+    },
+    result = (label, f) => ({
+      label,
+      cls: "num",
+      sort: (r) => rate(f(r)),
+      html: (r) => (f(r).length < NEED && f(r).length ? rateHtml(f(r)).replace('class="rate"', 'class="rate thin"').replace(/<b class="[^"]*"/, "<b") : rateHtml(f(r))),
+    });
+  return `<section class="block">${head}
+    <p class="quiet">Postboard games where you brought the card in and reached turn 5, against every opponent shown.</p>
+    ${
+      rows.length
+        ? table({
+            id: "impact",
+            label: "Results by sideboard card",
+            rows,
+            sort: { col: 2, asc: false },
+            cols: [
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              { label: "Does it help?", sort: (r) => r.sure, html: say },
+              { label: "Brought in", cls: "num", sort: (r) => r.drew.length + r.not.length, html: (r) => r.drew.length + r.not.length },
+              result("Drew it", (r) => r.drew),
+              result("Didn't draw it", (r) => r.not),
+            ],
+          })
+        : '<p class="empty">No postboard game with a replay reached turn 5 yet.</p>'
+    }</section>`;
+}
 
 function sideboard() {
   const seats = `<div class="segmented" role="group" aria-label="Seat">${[
@@ -1021,11 +1237,12 @@ function sideboard() {
     unread = post.length - known.reduce((n, [, b]) => n + b.length, 0),
     left = unread
       ? `<p class="note">${plural(unread, "game")} left out because the opponent's deck isn't known. Name it in a match review to include it.</p>`
-      : "";
+      : "",
+    cards = post.length ? impact(post) : "";
   if (!known.length && unread)
     return `<div class="empty"><h2>Your opponents' decks aren't named yet</h2>
       <p>Sideboard plans are compared by opponent. PostBoard can name decks from the cards you saw, or you can name them yourself in a <a href="#matches">match review</a>.</p>
-      <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}</div>`;
+      <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}</div>${cards}`;
   if (!known.length)
     return `${seats}<div class="empty"><h2>No sideboard plans to compare</h2><p>Plans appear here after game 2 against a named deck.</p></div>${left}`;
   if (!known.some(([k]) => k === plan)) plan = known[0][0];
@@ -1072,7 +1289,8 @@ function sideboard() {
       <details class="note"><summary>How plans are ranked</summary>
         <p>A plan is the exact set of cards swapped since game 1, counted across every version of the deck. Plans rank by (wins + 2) ÷ (games + 4), so a short lucky run doesn't jump ahead. These are your results, not proof that a plan caused them.</p></details>
       ${left}
-    </div></div>`;
+    </div></div>
+  ${cards}`;
 }
 
 /* Early turns ----------------------------------------------------------- */
@@ -1135,22 +1353,165 @@ const ENOUGH = 20, // Fewer games than this say very little.
       )
       .join("")}</div>`;
 
+// Replays are read once per change in the data. Until the new answer arrives, pages
+// keep showing the last one.
+let earlyFor = null,
+  earlyError = "";
 async function loadEarly() {
-  const from = shown,
-    got = await api("early").catch(() => ({}));
-  if (from !== shown) return;
-  early = got;
-  if (tab === "early") render();
-  const cast = Object.values(got).flatMap((m) => m.flatMap((g) => (g ? g.cast.map((c) => c[3]) : [])));
-  if ((await learn(cast)) && tab === "early" && !$("dlg").open) render();
+  if (earlyFor === shown) return;
+  const from = (earlyFor = shown),
+    again = () => ["early", "hands", "overview", "sideboard"].includes(tab) && !$("dlg").open && render();
+  try {
+    const got = await api("early");
+    if (from !== shown) return;
+    early = got;
+    earlyError = "";
+  } catch (e) {
+    earlyError = e.message;
+  }
+  again();
+  if (!early) return;
+  while (asking) await new Promise((done) => setTimeout(done, 200));
+  const names = [
+    ...Object.values(early).flatMap((m) => m.flatMap((g) => (g ? [...g.cast.map((c) => c[3]), ...g.left] : []))),
+    ...state.rows.flatMap((x) => x.games.flatMap((g) => g.kept)),
+  ];
+  if (await learn(names)) again();
+}
+const earlyOf = (g) => early?.[`${g.x.id}/${g.x.seat}`]?.[g.n - 1],
+  earlyWait = () =>
+    earlyError
+      ? `<div class="empty" role="alert"><p>PostBoard couldn't read your replays. ${E(earlyError)}</p><button id="earlyRetry" data-act="earlyRetry">Try again</button></div>`
+      : '<p class="empty" role="status">Reading your replays…</p>',
+  isLand = (c) => /\bLand\b/.test(info[c]?.type || "");
+
+/* What this archetype casts on each of its own first turns. It counts every match
+   against it, whichever deck you played, because the question is about them. */
+function theirPlays(foe) {
+  loadEarly();
+  const gs = games(choose(state.rows, scope, pick.author).filter((x) => x.arch === foe)),
+    title = titled(`What ${E(foe)} casts early`, "theirs");
+  if (!early) return `<section class="block">${title}${earlyWait()}</section>`;
+  const seen = gs.map(earlyOf).filter(Boolean),
+    TURNS = [1, 2, 3, 4],
+    reached = TURNS.map((t) => seen.filter((e) => e.turns[1] >= t).length),
+    by = new Map();
+  for (const e of seen)
+    for (const t of TURNS)
+      for (const c of new Set(e.cast.filter(([w, k, own]) => w === 2 && k === t && own).map((x) => x[3]))) {
+        if (!by.has(c)) by.set(c, { c, n: [0, 0, 0, 0] });
+        by.get(c).n[t - 1]++;
+      }
+  const rows = [...by.values()],
+    sum = (r) => r.n.reduce((a, b) => a + b, 0);
+  rows.sort((a, b) => sum(b) - sum(a) || a.c.localeCompare(b.c));
+  return `<section class="block">${title}
+    <p class="quiet">Share of ${plural(seen.length, "game")} with a replay in which they cast the card on that turn. Counts every deck you played against them.</p>
+    ${
+      rows.length
+        ? table({
+            id: "theirs",
+            label: `What ${foe} casts on its first turns`,
+            rows,
+            max: 12,
+            cols: [
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              ...TURNS.map((t, i) => ({
+                label: `Turn ${t}`,
+                help: "theirs.turn",
+                cls: "num",
+                sort: (r) => (reached[i] ? r.n[i] / reached[i] : null),
+                html: (r) =>
+                  r.n[i]
+                    ? `<span class="rate${reached[i] < ENOUGH ? " thin" : ""}"><b>${Math.round((100 * r.n[i]) / reached[i])}%</b><span>${r.n[i]} of ${reached[i]}</span></span>`
+                    : rateHtml([]),
+              })),
+            ],
+          }) + (rows.length > 12 ? `<p class="note">Showing 12 of ${rows.length} cards. Sort by a turn to see its most common plays.</p>` : "")
+        : '<p class="empty">No replay shows them casting a spell this early.</p>'
+    }</section>`;
+}
+
+// Land counts of the seven-card hands that were kept.
+function landHands(kept) {
+  const seven = kept.filter((g) => g.kept.length === 7 && g.offers.length < 2),
+    known = seven.filter((g) => g.kept.every((c) => info[c])),
+    base = rate(known);
+  if (!seven.length) return "";
+  return `<section class="block">${titled("Lands in seven-card hands you kept", "lands")}${
+    known.length
+      ? table({
+          id: "lands",
+          label: "Results by lands in the opening seven",
+          rows: groups(known, (g) => g.kept.filter(isLand).length).sort((a, b) => a[0] - b[0]),
+          cols: [
+            { label: "Lands", html: ([k]) => plural(k, "land") },
+            ...evidenceCols(([, a]) => a, base).map(({ sort, ...c }) => c),
+            { label: "On the play", cls: "num split", html: ([, a]) => gapHtml(onPlay(a), base) },
+            { label: "On the draw", cls: "num", html: ([, a]) => gapHtml(onDraw(a), base) },
+          ],
+        }) + (known.length < seven.length ? `<p class="note">${plural(seven.length - known.length, "hand")} left out, because Scryfall doesn't know a card in them.</p>` : "")
+      : '<p class="empty">Card types come from Scryfall, which hasn\'t answered yet.</p>'
+  }</section>`;
+}
+
+// Copies still in hand when the game ended, out of every copy drawn.
+function leftInHand(kept) {
+  if (!early) return `<section class="block"><h2>Cards left in hand</h2>${earlyWait()}</section>`;
+  const by = new Map();
+  for (const g of kept) {
+    const e = earlyOf(g);
+    if (!e) continue;
+    const add = (c, i) => {
+      if (isLand(c)) return;
+      if (!by.has(c)) by.set(c, { c, n: [[0, 0], [0, 0]] });
+      by.get(c).n[g.win ? 0 : 1][i]++;
+    };
+    for (const c of [...g.kept, ...e.drew.map((d) => d[1])]) add(c, 1);
+    for (const c of e.left) add(c, 0);
+  }
+  const both = (r) => [r.n[0][0] + r.n[1][0], r.n[0][1] + r.n[1][1]],
+    // Cards made or returned during play can be held without having been drawn.
+    share = ([a, b]) => (b ? Math.min(1, a / b) : null),
+    col = (label, f, cls = "num") => ({
+      label,
+      cls,
+      sort: (r) => share(f(r)),
+      html: (r) => {
+        const [a, b] = f(r);
+        return b
+          ? `<span class="rate${b < ENOUGH ? " thin" : ""}"><b>${Math.round(100 * share([a, b]))}%</b><span>${a} of ${b}</span></span>`
+          : rateHtml([]);
+      },
+    }),
+    q = search.trim().toLocaleLowerCase(),
+    rows = [...by.values()].filter((r) => both(r)[1] && r.c.toLocaleLowerCase().includes(q));
+  if (!by.size) return "";
+  return `<section class="block">${titled("Cards left in hand", "left")}
+    <p class="quiet">Copies you still held when the game ended, out of all you drew. Late draws and games you had already won count too, so compare cards with each other. Lands are left out.</p>
+    ${
+      rows.length
+        ? table({
+            id: "left",
+            label: "Cards left in hand when the game ended",
+            rows,
+            sort: { col: 1, asc: false },
+            cols: [
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              { label: "Drawn", cls: "num", sort: (r) => both(r)[1], html: (r) => both(r)[1] },
+              col("Left in hand", both),
+              col("In wins", (r) => r.n[0], "num split"),
+              col("In losses", (r) => r.n[1]),
+            ],
+          })
+        : `<p class="empty">No card matches “${E(search)}”.</p>`
+    }</section>`;
 }
 
 function earlyTurns() {
-  if (!early) {
-    loadEarly();
-    return '<p class="empty" role="status">Reading your replays…</p>';
-  }
-  const all = games(pool).map((g) => ({ ...g, e: early[`${g.x.id}/${g.x.seat}`]?.[g.n - 1] })),
+  loadEarly();
+  if (!early) return earlyWait();
+  const all = games(pool).map((g) => ({ ...g, e: earlyOf(g) })),
     played = all.filter((g) => g.e);
   if (!played.length)
     return `<div class="empty"><h2>No replays for these games</h2><p>This page reads the first turns from replays. Files from friends leave them out unless they include opening hands and replays.</p></div>`;
@@ -1164,7 +1525,7 @@ function earlyTurns() {
     }).sort((a, b) => a[0] - b[0]),
     LEAD = ["You spent 2 or more extra", "About even", "They spent 2 or more extra"];
   return `<p class="lead-in">${played.length === all.length ? plural(played.length, "game") : `${played.length} of ${plural(all.length, "game")} have replays`}, ${pct(played)} won. These show what happened together, not what caused it. Early on, most gaps are luck.</p>
-  <section><h2>Mana spent by turn 4</h2>
+  <section>${titled("Mana spent by turn 4", "mana")}
     <p class="quiet">Mana value of the spells each player cast through their own fourth turn.</p>
     ${
       known
@@ -1177,14 +1538,7 @@ function earlyTurns() {
         : `<p class="empty">${race.length ? "Card costs come from Scryfall, which hasn't answered yet." : "No game here reached turn 4 for both players."}</p>`
     }</section>
   ${firstPlays(played, base)}
-  ${seenBy(played)}
-  <details class="block"><summary>How to read this page</summary><ul class="plain">
-    <li><b>Likely range</b> is where your true win rate probably sits. More games make it narrower. The thin mark is your overall rate here.</li>
-    <li><b>Green and red</b> on this page mean above or below that overall rate, and only for gaps worth watching.</li>
-    <li><b>Too early</b> means fewer than ${ENOUGH} games. <b>Worth watching</b> means the gap may be real. <b>Strong</b> needs 50 games and a range that leaves out your overall rate.</li>
-    <li>Win rate sorts by a careful estimate, so a 3–0 start doesn't jump to the top.</li>
-    <li>Spells count at their printed cost, so free, discounted and X spells are off.</li>
-    <li>Draw odds assume a seven-card hand and one draw a turn.</li></ul></details>`;
+  ${seenBy(played)}`;
 }
 
 // What the reader cast on one of their own first turns, by cost and then by card.
@@ -1204,7 +1558,7 @@ function firstPlays(played, base) {
             .map(([c, b]) => ({ k: c, a: b, sub: true }))
         : []),
     ]);
-  return `<section class="block"><div class="head"><h2>What you cast on turn ${t}</h2><div class="actions">${seg("Turn", "turn", [
+  return `<section class="block"><div class="head">${titled(`What you cast on turn ${t}`, "first")}<div class="actions">${seg("Turn", "turn", [
     [1, "Turn 1"],
     [2, "Turn 2"],
     [3, "Turn 3"],
@@ -1267,7 +1621,7 @@ function seenBy(played) {
       sort: (r) => (r.by[i].length ? careful(r.by[i], rate(from)) : null),
       html: (r) => gapHtml(r.by[i], rate(from)),
     });
-  return `<section class="block"><div class="head"><h2>Cards seen by turn ${t}</h2><div class="actions">${seg(
+  return `<section class="block"><div class="head">${titled(`Cards seen by turn ${t}`, "seen")}<div class="actions">${seg(
     "By turn",
     "seen",
     [2, 3, 4, 5].map((n) => [n, "Turn " + n]),
@@ -1299,6 +1653,7 @@ function hands() {
   const kept = games(pool).filter((g) => g.kept.length);
   if (!kept.length)
     return `<div class="empty"><h2>No opening hands recorded</h2><p>Files from friends leave hands out unless they choose to include them.</p></div>`;
+  loadEarly();
   const by = new Map(),
     total = [kept.length, wins(kept)],
     tally = (n, w) => ({ length: n, w });
@@ -1352,6 +1707,7 @@ function hands() {
       rateCol("On the draw", ([, a]) => onDraw(a)),
     ],
   })}</div>
+  ${landHands(kept)}
   <div class="block"><div class="head"><h2>Cards in the hands you kept</h2>
     <label class="filter"><span>Find</span><input id="search" type="search" data-input="search" value="${E(search)}" placeholder="Card name" autocomplete="off" /></label></div>
   ${
@@ -1382,7 +1738,8 @@ function hands() {
         })
       : `<p class="empty">No card matches “${E(search)}”.</p>`
   }
-  <p class="note">Each game counts once, however many copies you held. Dimmed win rates come from fewer than ${THIN} games.</p></div>`;
+  <p class="note">Each game counts once, however many copies you held. Dimmed win rates come from fewer than ${THIN} games.</p></div>
+  ${leftInHand(kept)}`;
 }
 
 /* Settings and sharing -------------------------------------------------- */
@@ -1500,7 +1857,7 @@ const groupsHtml = (s) => `${
       <small>Friends see your matches under this name.</small></label>
     <label class="field"><span>${s.groups.length ? "Add another group's folder" : "Shared folder"}</span><input id="shareFolder"${s.groups.length ? "" : " required"} autocomplete="off" spellcheck="false" placeholder="G:\\My Drive\\PostBoard" /></label>
     <label class="check"><input id="shareFull" type="checkbox"${s.full ? " checked" : ""} /> Include my opening hands and replays</label>
-    <p class="quiet small">Your games only count on friends' Early turns and Opening hands pages if you include them.</p>
+    <p class="quiet small">Your games only count on friends' Early turns and Hands pages if you include them.</p>
     <p class="quiet small">Anyone who can open the folder can see your deck lists, results, sideboarding and the cards opponents showed.</p>
     <p id="shareError" class="problem" role="alert"></p>
     <button>${s.groups.length ? "Save sharing settings" : "Start sharing"}</button></form>
@@ -2139,6 +2496,11 @@ const actions = {
   digAll(el) {
     arrive = { opp: el.dataset.opp };
     location.hash = "all";
+  },
+  earlyRetry() {
+    earlyFor = null;
+    earlyError = "";
+    render();
   },
   early(el) {
     by3[el.dataset.key] = el.dataset.v;
