@@ -23,7 +23,10 @@ root.title(sys.argv[1])
 root.configure(bg=sys.argv[2])
 root.geometry("1000x640+0+0")
 root.bind("<Button>", lambda e: print("click", flush=True))
-root.after(300, root.focus_force)
+if sys.argv[3:]:
+    root.lower()
+else:
+    root.after(300, root.focus_force)
 root.mainloop()
 """
 
@@ -36,8 +39,8 @@ def until(what, probe):
     raise SystemExit("Timed out: " + what)
 
 
-def window(program, title, color):
-    return subprocess.Popen([program, "-c", WINDOW, title, color], stdout=subprocess.PIPE, text=True)
+def window(program, title, color, *behind):
+    return subprocess.Popen([program, "-c", WINDOW, title, color, *behind], stdout=subprocess.PIPE, text=True)
 
 
 def main(folder):
@@ -48,6 +51,8 @@ def main(folder):
     # A copy beside Python's own files, so it can run under Arena's name.
     program = Path(sys.executable).with_name("MTGA.exe")
     shutil.copy(sys.executable, program)
+    browser = program.with_name("chrome.exe")
+    shutil.copy(sys.executable, browser)
     data = Path(tempfile.mkdtemp())
     (data / "Logs").mkdir()
     log = data / "Logs" / "UTC_Log - test.log"
@@ -82,9 +87,20 @@ def main(folder):
     def front():
         return button.program(user.GetForegroundWindow())
 
-    with patch.object(overlay.webbrowser, "open", opened.append):
+    page = []
+
+    def open_page(url):
+        opened.append(url)
+        if page:  # A browser that opens the page without coming forward.
+            started.append(window(browser, page[0], "#121a2d", "behind"))
+
+    def click():
+        _, x, y = button.drawn
+        mouse(x + 20, y + 20, 0x2, 0x4)
+
+    with patch.object(overlay.webbrowser, "open", open_page):
         button = overlay.start("http://127.0.0.1:8765/", settings, lambda x: saved.append(dict(x)),
-                               lambda: False, lambda: str(data))
+                               lambda: True, lambda: str(data))
         try:
             time.sleep(1)
             assert button.thread.is_alive() and not visible(), "Shown without Arena"
@@ -92,6 +108,7 @@ def main(folder):
             started.append(arena)
             until("the button to appear over Arena", visible)
             assert front() == overlay.ARENA, "The button took focus"
+            arena_window = user.GetForegroundWindow()
             snap("1-rest")
 
             key, x, y = button.drawn
@@ -127,6 +144,27 @@ def main(folder):
                 f.write(b'[UnityCrossThreadLogger]Client.SceneChange {"toSceneName":"Home"}\n')
             until("the button to return after the match", visible)
 
+            # Another site's page about PostBoard is not the dashboard.
+            decoy = window(browser, "PostBoard - Claude Code - Google Chrome", "#777777", "behind")
+            started.append(decoy)
+            time.sleep(1.5)
+            page.append("Decks \u00b7 PostBoard - Google Chrome")
+            click()
+            until("the page to come in front of Arena", lambda: front() == "chrome.exe")
+            shown = button.find()
+            assert len(opened) == 2 and user.GetForegroundWindow() == shown, "Wrong window came forward"
+            print("opened the page in front of Arena")
+
+            user.SwitchToThisWindow(arena_window, True)
+            until("Arena to return", visible)
+            click()
+            until("the open page to come back", lambda: user.GetForegroundWindow() == shown)
+            time.sleep(1)
+            assert len(opened) == 2, "Opened a second tab"
+            print("brought back the page already open")
+            user.SwitchToThisWindow(arena_window, True)
+            until("Arena to return again", visible)
+
             settings["on"] = False
             until("the button to turn off", lambda: not visible())
             settings["on"] = True
@@ -140,6 +178,7 @@ def main(folder):
                 p.kill()
                 p.wait()
             program.unlink()
+            browser.unlink()
     assert not button.thread.is_alive(), "The button did not stop"
     print("The button works over Arena's window")
 
