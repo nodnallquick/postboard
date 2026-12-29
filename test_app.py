@@ -748,10 +748,19 @@ class OverlayTests(unittest.TestCase):
 
     def test_only_a_browser_showing_postboard_is_brought_back(self):
         found = app.overlay.dashboard
-        self.assertTrue(found("PostBoard - Google Chrome", "chrome.exe"))
-        self.assertTrue(found("Rocks, Matchups · PostBoard — Mozilla Firefox", "firefox.exe"))
-        self.assertFalse(found("nodnallquick/postboard: PostBoard tracker - Google Chrome", "chrome.exe"))
-        self.assertFalse(found("PostBoard - Visual Studio Code", "code.exe"))
+        for title, program in (
+            ("Decks · PostBoard - Google Chrome", "chrome.exe"),
+            ("Rocks, Matchups · PostBoard — Mozilla Firefox", "firefox.exe"),
+            ("Decks · PostBoard and 3 more pages - Personal - Microsoft\u200b Edge", "msedge.exe"),
+        ):
+            self.assertTrue(found(title, program), title)
+        for title, program in (
+            ("PostBoard - Claude Code - Google Chrome", "chrome.exe"),
+            ("Fix it · PostBoard - Claude - Google Chrome", "chrome.exe"),
+            ("nodnallquick/postboard: PostBoard tracker - Google Chrome", "chrome.exe"),
+            ("Decks · PostBoard - Google Chrome", "code.exe"),
+        ):
+            self.assertFalse(found(title, program), title)
 
     def test_the_setting_is_saved_and_keeps_the_position(self):
         self.addCleanup(app.button.update, dict(app.overlay.DEFAULT))

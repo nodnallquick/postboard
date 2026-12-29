@@ -87,8 +87,14 @@ def dropped(area, x, top, high):
             round(min(1, max(0, (top - upper) / room)), 4))
 
 
+# The dashboard titles itself "<page> · PostBoard", then the browser adds its own
+# name. Other sites have pages about PostBoard, so nothing may come in between.
+TITLE = re.compile(r" · PostBoard( and \d+ more pages?)?( [-—] (Google Chrome|Mozilla Firefox|Brave|Opera|Vivaldi)"
+                   r"|( [-—] [^-—]+)? [-—] Microsoft\W*Edge)")
+
+
 def dashboard(title, program):
-    return program in BROWSERS and bool(re.search(r"(^|· )PostBoard( |$)", title))
+    return program in BROWSERS and bool(TITLE.search(title))
 
 
 # What Arena writes to its log as a match starts or is rejoined, and as it goes
@@ -193,6 +199,7 @@ class Overlay:
              w.DWORD, ptr, w.DWORD),
             (user, "GetForegroundWindow", w.HWND),
             (user, "SetForegroundWindow", w.BOOL, w.HWND),
+            (user, "SwitchToThisWindow", None, w.HWND, w.BOOL),
             (user, "IsIconic", w.BOOL, w.HWND),
             (user, "IsWindowVisible", w.BOOL, w.HWND),
             (user, "GetClientRect", w.BOOL, w.HWND, ptr),
@@ -413,7 +420,31 @@ class Overlay:
             self.draw()
 
     def open(self):
-        """Bring back a browser window already showing PostBoard, or open a tab."""
+        # A tab from before a restart no longer works, so only trust one that
+        # has talked to this PostBoard.
+        found = self.find() if self.opened() else None
+        if found:
+            self.front(found)
+        threading.Thread(target=self.follow, args=(found,), daemon=True).start()
+
+    def follow(self, found):
+        """Open a tab unless one came forward, and see that it isn't left behind Arena."""
+        if found:
+            time.sleep(0.4)
+            if self.user.GetForegroundWindow() == found:
+                return
+        webbrowser.open(self.url)
+        for _ in range(20):
+            time.sleep(0.25)
+            now = self.user.GetForegroundWindow()
+            if now and self.program(now) != ARENA:
+                return
+            found = self.find()
+            if found:
+                self.front(found)
+
+    def find(self):
+        """A browser window with the dashboard as its open tab."""
         found = []
 
         def look(hwnd, _):
@@ -424,16 +455,14 @@ class Overlay:
                     return False
             return True
 
-        # A tab from before a restart no longer works, so only trust one that
-        # has talked to this PostBoard.
-        if self.opened():
-            self.user.EnumWindows(self.ENUM(look), 0)
-        if found:
-            if self.user.IsIconic(found[0]):
-                self.user.ShowWindow(found[0], 9)
-            if self.user.SetForegroundWindow(found[0]):
-                return
-        threading.Thread(target=webbrowser.open, args=(self.url,), daemon=True).start()
+        self.user.EnumWindows(self.ENUM(look), 0)
+        return found[0] if found else None
+
+    def front(self, hwnd):
+        if self.user.IsIconic(hwnd):
+            self.user.ShowWindow(hwnd, 9)
+        if not self.user.SetForegroundWindow(hwnd) or self.user.GetForegroundWindow() != hwnd:
+            self.user.SwitchToThisWindow(hwnd, True)  # As Alt+Tab does.
 
 
 def start(url, settings, save, opened, folder):
