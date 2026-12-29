@@ -1,0 +1,286 @@
+import json, re, hashlib, sqlite3, uuid, math
+from pathlib import Path
+from collections import Counter, defaultdict
+from datetime import datetime, timezone, timedelta, date
+
+
+def key(x):
+    return x.split(" // ")[0].replace("’", "'").strip().casefold()
+
+
+basics = set("forest plains island mountain swamp wastes".split())
+
+
+def parse(text):
+    main = Counter()
+    side = Counter()
+    dest = main
+    for line in text.splitlines():
+        t = line.strip()
+        if t.lower() in ("deck", "mainboard", "maindeck"):
+            dest = main
+            continue
+        if t.lower().startswith("sideboard") or (not t and sum(main.values()) >= 60):
+            dest = side
+            continue
+        m = re.match(
+            r"^(SB:\s*)?(\d+)x?\s+(.+?)(?:\s+\([A-Za-z0-9]+\)\s+\S+)?$", t, re.I
+        )
+        if m:
+            (side if m[1] else dest)[key(m[3])] += int(m[2])
+    if not 60 <= sum(main.values()) <= 250 or sum(side.values()) > 15:
+        raise ValueError(
+            "Expected a Standard deck with 60+ main and up to 15 sideboard cards"
+        )
+    return [dict(main), dict(side)]
+
+
+def window(end):
+    return (end - timedelta(days=13)).isoformat() + "_" + end.isoformat()
+
+
+def rank(cards, index, first):
+    obs = {key(x) for x in cards} - basics
+    freq = Counter(k for a, b in index.values() for k in a)
+
+    def wt(k):
+        return 0.15 + math.log((len(index) + 1) / (1 + freq[k]))
+
+    scores = []
+    for group, (a, b) in index.items():
+        hits = obs & set(a)
+        extra = set() if first else (obs - set(a)) & set(b)
+        score = sum(wt(k) * (0.5 + 0.125 * min(4, a[k])) for k in hits) + 0.25 * sum(
+            wt(k) for k in extra
+        )
+        scores.append((score, group, group, sorted(hits), sorted(extra)))
+    scores.sort(reverse=True)
+    if len(scores) < 2:
+        return "Awaiting averages", scores
+    top, second = scores[:2]
+    if len(top[3]) < 3 or top[0] < 1.0:
+        return "Unknown", scores
+    if top[0] - second[0] < max(0.5, 0.15 * top[0]) or not set(top[3]) - set(second[3]):
+        return "Ambiguous", scores
+    return top[1], scores
+
+
+def database(folder):
+    path = max(
+        (folder / "Downloads" / "Raw").glob("Raw_CardDatabase_*.mtga"),
+        key=lambda x: x.stat().st_mtime,
+    )
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        return dict(
+            db.execute(
+                "select GrpId,Loc from Cards join Localizations_enUS on LocId=TitleId"
+            )
+        )
+
+
+def segments(files):
+    groups = defaultdict(list)
+    decks = {}
+    title = ""
+    for f in sorted(files, key=lambda x: x.stat().st_mtime):
+        chunks = f.read_text("utf8", errors="replace").split("Connecting to matchId ")
+        for i, chunk in enumerate(chunks):
+            if i:
+                try:
+                    mid = str(uuid.UUID(chunk[:36]))
+                except ValueError:
+                    continue
+                if mid not in groups:
+                    decks[mid] = title
+                groups[mid].append(chunk)
+            for n in re.finditer(
+                r'"(?:CourseDeckSummary|Summary)":\s*\{.{0,105}?"Name":\s*"([^"]+)"',
+                chunk,
+            ):
+                title = n[1]
+    return groups, decks
+
+
+def decode(mid, m, deck, player, names):
+    if "MatchScope_Match" not in m:
+        return
+    seat = re.search(
+        r'"playerName":\s*"' + re.escape(player) + r'",\s*"systemSeatId": (.)', m, re.I
+    )
+    if not seat:
+        return
+    me = int(seat[1])
+    event = re.search(r'"eventId":\s*"([^"]+)"', m)
+
+    def card(k):
+        return names.get(k, "#" + str(k))
+
+    decks = [
+        Counter(card(int(k)) for k in re.findall(r"\d+", s))
+        for s in re.findall(r'"deckCards":\s*\[([^\]]+)\]', m)
+    ]
+    sides = [
+        Counter(card(int(k)) for k in re.findall(r"\d+", s))
+        for s in re.findall(r'"sideboardCards":\s*\[([^\]]+)\]', m)
+    ]
+    if not decks or not sides:
+        return
+    games = []
+    seen = set()
+    start = None
+    winner = None
+    g = None
+    for line in m.splitlines():
+        if '"greToClientEvent"' not in line:
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        for msg in obj.get("greToClientEvent", {}).get("greToClientMessages", []):
+            st = msg.get("gameStateMessage", {})
+            info = st.get("gameInfo", {})
+            if info.get("matchID", mid).lower() != mid:
+                continue
+            num = info.get("gameNumber", len(games))
+            if num == len(games) + 1:
+                if not start:
+                    start = int(obj["timestamp"])
+                j = 2 * (num - 1)
+                if j >= len(decks):
+                    return
+                g = dict(
+                    play=None,
+                    win=None,
+                    offers=[],
+                    kept=[],
+                    frames=[],
+                    seen=[],
+                    boardin=dict(decks[j] - decks[0]),
+                    boardout=dict(decks[0] - decks[j]),
+                )
+                games.append(g)
+                ids = {}
+                zones = {}
+                hand = []
+                turn = active = 0
+                life = [20, 20]
+                last = None
+                seen = set()
+            if not g:
+                continue
+            if (
+                "mulliganReq" in msg
+                and hand
+                and not turn
+                and (not g["offers"] or hand != g["offers"][-1])
+            ):
+                g["offers"].append(hand)
+            if not st:
+                continue
+            for r in info.get("results", []):
+                if r.get("scope") == "MatchScope_Match":
+                    winner = r.get("winningTeamId")
+            if info.get("stage") == "GameStage_GameOver":
+                wins = [
+                    r.get("winningTeamId")
+                    for r in info.get("results", [])
+                    if r.get("scope") == "MatchScope_Game"
+                ]
+                if len(wins) >= num and wins[num - 1]:
+                    g["win"] = wins[num - 1] == me
+            for o in st.get("gameObjects", []):
+                if o.get("grpId") and o.get("instanceId"):
+                    name = card(o["grpId"])
+                    ids[o["instanceId"]] = (name, o.get("ownerSeatId"))
+                    if (
+                        o.get("ownerSeatId") == 3 - me
+                        and o.get("type") == "GameObjectType_Card"
+                        and not name.startswith("#")
+                    ):
+                        seen.add(name)
+            g["seen"] = sorted(seen)
+            for z in st.get("zones", []):
+                typ = z.get("type", "").replace("ZoneType_", "")
+                if typ in ("Hand", "Battlefield", "Stack", "Graveyard"):
+                    zones[typ, z.get("ownerSeatId")] = z.get("objectInstanceIds", [])
+
+            def lookup(i):
+                return ids.get(i, ("?", None))
+
+            hand = [lookup(i)[0] for i in zones.get(("Hand", me), [])]
+            for p in st.get("players", []):
+                if p.get("systemSeatNumber") in (1, 2) and "lifeTotal" in p:
+                    life[int(p["systemSeatNumber"] != me)] = p["lifeTotal"]
+            t = st.get("turnInfo", {})
+            turn = t.get("turnNumber", turn)
+            active = t.get("activePlayer", active)
+            if turn == 1 and g["play"] is None and active:
+                g["play"] = active == me
+                g["kept"] = hand
+            events = []
+            for a in st.get("annotations", []):
+                if "AnnotationType_ZoneTransfer" not in a.get("type", []):
+                    continue
+                cat = next(
+                    (
+                        d["valueString"][0]
+                        for d in a.get("details", [])
+                        if d.get("key") == "category" and d.get("valueString")
+                    ),
+                    None,
+                )
+                if cat:
+                    for i in a.get("affectedIds", []):
+                        n, owner = lookup(i)
+                        events.append(
+                            [cat, n, 0 if not owner else 1 if owner == me else 2]
+                        )
+            state = dict(
+                turn=turn,
+                active=1 if active == me else 2,
+                life=life[:],
+                hand=hand,
+                foe=len(zones.get(("Hand", 3 - me), [])),
+                board=[
+                    [
+                        lookup(i)[0]
+                        for (kind, _), lst in zones.items()
+                        if kind == "Battlefield"
+                        for i in lst
+                        if lookup(i)[1] == seat
+                    ]
+                    for seat in (me, 3 - me)
+                ],
+                stack=[
+                    lookup(i)[0]
+                    for (kind, _), lst in zones.items()
+                    if kind == "Stack"
+                    for i in lst
+                ],
+            )
+            if events or state != last:
+                g["frames"].append(
+                    dict(
+                        **state,
+                        events=events,
+                        ms=int(obj.get("timestamp", start)) - start,
+                    )
+                )
+                last = state
+    if not winner or not games or any(x["win"] is None for x in games):
+        return
+    for x in games:
+        if not x["offers"] and x["kept"]:
+            x["offers"] = [x["kept"]]
+    return dict(
+        id=mid,
+        seat=me,
+        date=datetime.fromtimestamp(start / 1000, timezone.utc).isoformat(),
+        deck=deck or "Unnamed deck",
+        event=event[1] if event else "Unknown",
+        main=dict(decks[0]),
+        side=dict(sides[0]),
+        win=winner == me,
+        games=games,
+    )

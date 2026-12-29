@@ -1,0 +1,10 @@
+*
+!.gitignore
+!app.py
+!core.py
+!index.html
+!Start.bat
+!README.md
+!test_app.py
+!Publish.ps1
+!HANDOFF.md

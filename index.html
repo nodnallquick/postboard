@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Lantern · Arena</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #10151b;
+      color: #ecf1f5;
+      font: 15px/1.55 system-ui;
+      --line: #2b3541;
+      --mint: #73e0c1;
+      --red: #ff9e90;
+      color-scheme: dark;
+    }
+    header,
+    nav,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      padding: 18px 4%;
+      border-bottom: 1px solid var(--line);
+    }
+    main {
+      max-width: 1280px;
+      padding: 24px 4%;
+      margin: auto;
+    }
+    strong {
+      font-size: 19px;
+      letter-spacing: 2px;
+    }
+    em {
+      font-style: normal;
+      color: #efbf76;
+    }
+    small,
+    .muted,
+    p {
+      color: #a5b4c3;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      padding: 8px 12px;
+      background: #202a35;
+      border: 1px solid #364455;
+      color: inherit;
+      border-radius: 8px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover,
+    button.active {
+      color: var(--mint);
+      border-color: var(--mint);
+    }
+    nav {
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 24px;
+      gap: 4px;
+    }
+    nav button {
+      border: 0;
+      background: none;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+    }
+    h1,
+    h2,
+    h3 {
+      margin: 12px 0;
+    }
+    h1 {
+      letter-spacing: -1px;
+    }
+    h2 {
+      font-size: 19px;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin: 20px 0;
+    }
+    article,
+    .panel,
+    details {
+      background: #18202a;
+      border: 1px solid var(--line);
+      padding: 18px;
+      border-radius: 12px;
+      margin: 12px 0;
+      overflow: auto;
+    }
+    article {
+      margin: 0;
+    }
+    article b {
+      display: block;
+      font-size: 27px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      padding: 11px 9px;
+      text-align: left;
+      border-bottom: 1px solid var(--line);
+    }
+    th,
+    article small {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #acbccb;
+    }
+    tr:last-child td {
+      border: 0;
+    }
+    .win {
+      color: var(--mint);
+    }
+    .loss {
+      color: var(--red);
+    }
+    .pill {
+      display: inline-block;
+      background: #293645;
+      border-radius: 6px;
+      padding: 5px 9px;
+      margin: 3px;
+      font-size: 14px;
+    }
+    .bar {
+      height: 7px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: #4b3539;
+      margin-top: 6px;
+    }
+    .bar div {
+      height: 100%;
+      background: #5dc8ab;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+      gap: 12px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    dialog {
+      background: #121a22;
+      border: 1px solid #425367;
+      border-radius: 14px;
+      color: inherit;
+      width: min(990px, 96vw);
+      max-height: 94vh;
+    }
+    dialog::backdrop {
+      background: #060a0ed9;
+    }
+    #close {
+      float: right;
+    }
+    #toast {
+      position: fixed;
+      bottom: 14px;
+      left: 5%;
+      background: #ffe2ac;
+      color: #18202a;
+      padding: 10px;
+      border-radius: 8px;
+      z-index: 2;
+      max-width: 90%;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #74dcbb;
+    }
+    #arena {
+      background: linear-gradient(#28232c, #142c2b);
+      border-radius: 10px;
+      padding: 16px;
+      min-height: 210px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #46505b;
+    }
+    code {
+      overflow-wrap: anywhere;
+    }
+    label {
+      display: block;
+      margin: 8px 0;
+    }
+    #filters {
+      margin: 12px 0;
+    }
+  </style>
+  <header>
+    <strong><em>◈</em> LANTERN <small> / ARENA</small></strong>
+    <div class="row">
+      <small id="status"></small><button onclick="load()">Refresh</button
+      ><button onclick="go(5)">Settings & sharing</button>
+    </div>
+  </header>
+  <main>
+    <nav id="nav"></nav>
+    <div id="filters" class="row"></div>
+    <section id="view"></section>
+  </main>
+  <dialog id="dlg">
+    <button id="close" onclick="dlg.close()">Close</button>
+    <div id="detail"></div>
+  </dialog>
+  <div id="toast" hidden></div>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      E = (x) =>
+        String(x ?? "").replace(
+          /[&<>"']/g,
+          (c) => "&#" + c.charCodeAt(0) + ";",
+        ),
+      join = (a) => a.map(E).join(" · ") || "—";
+    let state,
+      tab = 0,
+      scope = "Personal",
+      author = "All contributors",
+      deck = "All decks",
+      version = "All versions",
+      opp = "All opponents",
+      seat = "Both seats",
+      pool = [],
+      current,
+      clock,
+      timer;
+    const tabs = [
+      "Overview",
+      "Matches",
+      "Matchups",
+      "Sideboard",
+      "Opening hands",
+      "Settings & sharing",
+    ];
+    function note(s) {
+      clearTimeout(timer);
+      $("toast").hidden = false;
+      $("toast").textContent = s;
+      timer = setTimeout(() => ($("toast").hidden = true), 6500);
+    }
+    async function api(k, q = {}) {
+      let r = await fetch("/" + k, {
+          method: "POST",
+          headers: {
+            "X-Lantern": "__TOKEN__",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(q),
+        }),
+        x = await r.json();
+      if (!r.ok) throw Error(x);
+      return x;
+    }
+    window.onunhandledrejection = (e) => {
+      if (dlg.open) alert(e.reason.message);
+      else note(e.reason.message);
+    };
+    const sig = (x) =>
+        JSON.stringify([x.main, x.side].map((d) => Object.entries(d).sort())),
+      distinct = (a) => [...new Set(a)],
+      groups = (a, k) => {
+        let m = new Map();
+        for (let x of a) {
+          let y = k(x);
+          if (!m.has(y)) m.set(y, []);
+          m.get(y).push(x);
+        }
+        return [...m].sort((a, b) => b[1].length - a[1].length);
+      };
+    function choose(rows, scope, author) {
+      let picked = new Map();
+      for (let x of rows) {
+        if (
+          (scope === "Personal" && !x.local) ||
+          (scope === "Shared" &&
+            (x.local || (author !== "All contributors" && x.author !== author)))
+        )
+          continue;
+        let prior = picked.get(x.id);
+        if (
+          !prior ||
+          (x.local && !prior.local) ||
+          (x.local === prior.local && x.seat < prior.seat)
+        )
+          picked.set(x.id, x);
+      }
+      return [...picked.values()].sort((a, b) => b.date.localeCompare(a.date));
+    }
+    async function load() {
+      state = await api("state");
+      $("status").textContent = state.status;
+      let versions = new Map();
+      for (let x of [...state.rows].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      )) {
+        if (!versions.has(x.deck)) versions.set(x.deck, []);
+        let vs = versions.get(x.deck),
+          k = sig(x);
+        if (!vs.includes(k)) vs.push(k);
+        x.v = "V" + (vs.indexOf(k) + 1);
+        x.i = state.rows.indexOf(x);
+      }
+      go(tab);
+    }
+    function select(a, v, fn) {
+      return (
+        '<select onchange="' +
+        fn +
+        ';go(tab)">' +
+        a
+          .map(
+            (t) =>
+              "<option " +
+              (v === t ? "selected" : "") +
+              ">" +
+              E(t) +
+              "</option>",
+          )
+          .join("") +
+        "</select>"
+      );
+    }
+    const chips = (a) =>
+        a.map((x) => "<span class=pill>" + E(x) + "</span>").join("") || "—",
+      list = (d) =>
+        Object.entries(d)
+          .map(([k, v]) => v + "× " + E(k))
+          .join(", ") || "—";
+    const games = (a) =>
+        a.flatMap((x) => x.games.map((g, i) => ({ ...g, n: i + 1, x }))),
+      wins = (a) => a.filter((x) => x.win).length,
+      pct = (a) =>
+        a.length ? ((100 * wins(a)) / a.length).toFixed(1) + "%" : "—",
+      rec = (a) => (a.length ? wins(a) + "–" + (a.length - wins(a)) : "—"),
+      stat = (a) =>
+        a.length ? rec(a) + " <small>" + pct(a) + "</small>" : "—",
+      wl = (x) => (x.win ? "<b class=win>Win</b>" : "<b class=loss>Loss</b>"),
+      pos = (g) => (g.play === null ? "Unknown" : g.play ? "Play" : "Draw");
+    const cards = (a) =>
+      "<div class=cards>" +
+      a
+        .map(
+          ([s, x]) =>
+            "<article><small>" +
+            E(s) +
+            "</small><b>" +
+            pct(x) +
+            "</b>" +
+            rec(x) +
+            '<div class=bar><div style="width:' +
+            (x.length ? pct(x) : "0%") +
+            '"></div></div></article>',
+        )
+        .join("") +
+      "</div>";
+    function table(h, r) {
+      return (
+        "<div class=panel><table><thead><tr>" +
+        h.map((x) => "<th>" + x + "</th>").join("") +
+        "</tr></thead><tbody>" +
+        r
+          .map(
+            (a) =>
+              "<tr>" + a.map((x) => "<td>" + x + "</td>").join("") + "</tr>",
+          )
+          .join("") +
+        "</tbody></table>" +
+        (r.length ? "" : "<p>No observations in this selection.</p>") +
+        "</div>"
+      );
+    }
+    function go(n) {
+      tab = n;
+      $("nav").innerHTML = tabs
+        .map(
+          (s, i) =>
+            '<button class="' +
+            (i === n ? "active" : "") +
+            '" onclick="go(' +
+            i +
+            ')">' +
+            s +
+            "</button>",
+        )
+        .join("");
+      let all = choose(state.rows, scope, author),
+        d = ["All decks", ...distinct(all.map((x) => x.deck))];
+      if (!d.includes(deck)) deck = d[0];
+      let selected = all.filter((x) => deck === d[0] || x.deck === deck),
+        vs = ["All versions", ...distinct(selected.map((x) => x.v)).sort()];
+      if (deck === d[0] || !vs.includes(version)) version = vs[0];
+      let a = selected.filter((x) => version === vs[0] || x.v === version),
+        os = ["All opponents", ...distinct(a.map((x) => x.arch)).sort()];
+      if (!os.includes(opp)) opp = os[0];
+      pool = a.filter((x) => opp === os[0] || x.arch === opp);
+      $("filters").innerHTML =
+        n === 5
+          ? ""
+          : select(
+              ["Personal", "Shared", "Combined"],
+              scope,
+              "scope=this.value",
+            ) +
+            (scope === "Shared"
+              ? select(
+                  [
+                    "All contributors",
+                    ...distinct(
+                      state.rows.filter((x) => !x.local).map((x) => x.author),
+                    ),
+                  ],
+                  author,
+                  "author=this.value",
+                )
+              : "") +
+            select(d, deck, "deck=this.value;version='All versions'") +
+            (deck === d[0] ? "" : select(vs, version, "version=this.value")) +
+            select(os, opp, "opp=this.value");
+      let gs = games(pool),
+        post = gs.filter((g) => g.n > 1),
+        html = "<h1>" + tabs[n] + "</h1>";
+      if (n !== 5)
+        html +=
+          "<small>" +
+          pool.length +
+          " unique matches · " +
+          gs.length +
+          " games · " +
+          E(scope) +
+          (scope === "Combined"
+            ? " · Your seat first, otherwise lowest shared seat"
+            : "") +
+          "</small>";
+      if (n !== 5 && !pool.length)
+        html +=
+          "<p>Choose a different filter or open Settings & sharing to import games.</p>";
+      if (n === 0)
+        html +=
+          cards([
+            ["Match wins", pool],
+            ["Game wins", gs],
+            ["Preboard", gs.filter((g) => g.n === 1)],
+            ["Postboard", post],
+            ["Play", gs.filter((g) => g.play === true)],
+            ["Draw", gs.filter((g) => g.play === false)],
+          ]) +
+          table(
+            ["Deck & build", "Matches", "Game 1", "Postboard", "Last played"],
+            groups(pool, (x) => x.deck + " / " + x.v).map(([k, a]) => [
+              E(k),
+              stat(a),
+              stat(games(a).filter((g) => g.n === 1)),
+              stat(games(a).filter((g) => g.n > 1)),
+              E(a[0].date.slice(0, 10)),
+            ]),
+          ) +
+          "<h2>Recent matches</h2>" +
+          historyTable(pool.slice(0, 5));
+      if (n === 1) html += historyTable(pool);
+      if (n === 2)
+        html +=
+          "<p>Opponent labels use the selected player’s saved read. Pending matches need a dated reference or manual correction.</p>" +
+          table(
+            [
+              "Opponent",
+              "Matches",
+              "Game 1",
+              "Postboard",
+              "Post · play",
+              "Post · draw",
+            ],
+            groups(pool, (x) => x.arch).map(([k, a]) => {
+              let b = games(a),
+                p = b.filter((g) => g.n > 1);
+              return [
+                E(k),
+                stat(a),
+                stat(b.filter((g) => g.n === 1)),
+                stat(p),
+                stat(p.filter((g) => g.play === true)),
+                stat(p.filter((g) => g.play === false)),
+              ];
+            }),
+          ) +
+          matrix(pool);
+      if (n === 3) html += guide(post);
+      if (n === 4) html += hands(gs);
+      if (n === 5) html += settings();
+      $("view").innerHTML = html;
+    }
+    function matrix(a) {
+      let cols = distinct(a.map((x) => x.deck + " " + x.v));
+      return (
+        "<h2>Match win rate by build</h2>" +
+        table(
+          ["Archetype", ...cols.map(E)],
+          groups(a, (x) => x.arch).map(([k, b]) => [
+            E(k),
+            ...cols.map((c) => stat(b.filter((x) => x.deck + " " + x.v === c))),
+          ]),
+        )
+      );
+    }
+    function historyTable(a) {
+      return table(
+        ["UTC", "Perspective", "Deck", "Opponent", "Result", "Games", ""],
+        a.map((x) => [
+          E(x.date.slice(0, 16).replace("T", " ")),
+          E(x.author),
+          E(x.deck + " " + x.v),
+          E(x.arch),
+          wl(x),
+          x.games.map((g) => (g.win ? "🟢" : "🔴")).join(" "),
+          '<button onclick="openMatch(' + x.i + ')">Review</button>',
+        ]),
+      );
+    }
+    function guide(post) {
+      let out =
+        select(["Both seats", "Play", "Draw"], seat, "seat=this.value") +
+        "<p>Exact changes from Game 1. Plans stay within the same build. Ranking uses (wins + 2) ÷ (games + 4). A plan needs three distinct matches for a recommendation. Observed associations cannot establish causation.</p>";
+      for (let [k, a] of groups(
+        post.filter((g) => seat === "Both seats" || pos(g) === seat),
+        (g) => JSON.stringify([g.x.deck, g.x.v, g.x.arch]),
+      )) {
+        let [d, v, o] = JSON.parse(k);
+        if (
+          ["Pending", "Unknown", "Ambiguous", "Awaiting averages"].includes(o)
+        ) {
+          out +=
+            "<p>" +
+            E(d + " " + v + " · " + o) +
+            " — " +
+            a.length +
+            " games excluded until identified.</p>";
+          continue;
+        }
+        let plans = groups(a, (g) =>
+            JSON.stringify(
+              [g.boardin, g.boardout].map((z) => Object.entries(z).sort()),
+            ),
+          ),
+          score = (b) => (wins(b) + 2) / (b.length + 4),
+          size = (b) => distinct(b.map((g) => g.x.id)).length;
+        plans.sort((a, b) => score(b[1]) - score(a[1]));
+        let best = plans.find((p) => size(p[1]) >= 3);
+        out +=
+          "<h2>" +
+          E(o) +
+          " <small> / " +
+          E(d + " " + v) +
+          "</small></h2>" +
+          table(
+            ["Plan", "Bring in", "Take out", "Postboard", "Matches"],
+            plans.map((p) => {
+              let b = p[1],
+                g = b[0];
+              return [
+                p === best
+                  ? "<em>Suggested</em>"
+                  : size(b) < 3
+                    ? "Trial"
+                    : "Alternative",
+                "<span class=win>" + list(g.boardin) + "</span>",
+                "<span class=loss>" + list(g.boardout) + "</span>",
+                stat(b),
+                size(b),
+              ];
+            }),
+          );
+      }
+      return out;
+    }
+    function hands(gs) {
+      let a = gs.filter((g) => g.kept.length);
+      return (
+        "<p>" +
+        a.length +
+        " recorded keeps. Card records count games once regardless of copies. Select Review under Matches to inspect individual offers.</p>" +
+        cards(
+          groups(a, (g) => g.kept.length).map(([k, b]) => [
+            k + " cards kept",
+            b,
+          ]),
+        ) +
+        table(
+          ["Mulligans", "Games", "Play", "Draw"],
+          groups(a, (g) => g.offers.length - 1).map(([k, b]) => [
+            k,
+            stat(b),
+            stat(b.filter((x) => x.play === true)),
+            stat(b.filter((x) => x.play === false)),
+          ]),
+        ) +
+        table(
+          ["Card", "Kept with", "Kept without", "First offer with"],
+          distinct(a.flatMap((g) => g.offers.flat()))
+            .sort()
+            .map((c) => [
+              E(c),
+              stat(a.filter((g) => g.kept.includes(c))),
+              stat(a.filter((g) => !g.kept.includes(c))),
+              stat(a.filter((g) => g.offers[0]?.includes(c))),
+            ]),
+        )
+      );
+    }
+    function settings() {
+      return (
+        '<div class=split><article><h2>Arena watcher</h2><p>Checks completed matches every 30 seconds. Use one Arena account per installation.</p><label>Arena display name <input id=player value="' +
+        E(state.config.player) +
+        '"></label><label>MTGA_Data folder<br><input id=folder style="width:100%" value="' +
+        E(
+          state.config.folder ||
+            "C:\\Program Files\\Wizards of the Coast\\MTGA\\MTGA_Data",
+        ) +
+        '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button></article><article><h2>14-day averages</h2><p>Local files only. Place one Arena text list per archetype in <code>' +
+        E(state.home) +
+        '/References/YYYY-MM-DD_YYYY-MM-DD</code>, using inclusive UTC dates. Select the last date. New matches use their own dated snapshot. Sync never relabels a match.</p><input type=date id=day value="' +
+        new Date().toISOString().slice(0, 10) +
+        '"> <button onclick="syncNow()">Sync files</button><p>Available end dates: ' +
+        join(state.dates) +
+        '</p></article><article><h2>Import a friend’s file</h2><p>Use a consistent contributor alias. Each UUID counts once. Opposite seats remain available for review. Same-seat duplicates are skipped.</p><label>Contributor <input id=alias></label><input type=file accept=".json" id=file><p><button onclick="receive()">Import JSON</button></p></article><article><h2>Export my matches</h2><p>Includes only your own seats. Files contain UUIDs, timestamps, decklists, swaps, opponent cards, labels and results. Review before sharing.</p><label><input id=full type=checkbox> Include private hands and replay events</label><button onclick="send(false)">All personal</button> <button onclick="send(true)">My current selection</button></article></div>'
+      );
+    }
+    async function shutdown() {
+      if (confirm("Stop the local watcher and server?")) {
+        await api("stop");
+        document.body.textContent =
+          "Lantern stopped. Use Start.bat to start again.";
+      }
+    }
+    async function configure() {
+      note(
+        await api("config", {
+          player: $("player").value,
+          folder: $("folder").value,
+        }),
+      );
+      load();
+    }
+    async function syncNow() {
+      note(await api("sync", { day: $("day").value }));
+      load();
+    }
+    async function receive() {
+      let f = $("file").files[0];
+      if (!f || f.size >= 99000000)
+        return note("Choose a Lantern JSON file under 99 MB");
+      let data = JSON.parse(await f.text());
+      note(
+        JSON.stringify(await api("import", { data, author: $("alias").value })),
+      );
+      load();
+    }
+    async function send(filtered) {
+      let ids = (filtered ? pool : state.rows)
+        .filter((x) => x.local)
+        .map((x) => x.id);
+      if (!ids.length) return note("No personal games selected");
+      let x = await api("export", { ids, full: $("full").checked }),
+        el = document.createElement("a");
+      el.href = URL.createObjectURL(
+        new Blob([JSON.stringify(x)], { type: "application/json" }),
+      );
+      el.download = "Lantern-" + ids.length + "-matches.json";
+      el.click();
+      setTimeout(() => URL.revokeObjectURL(el.href), 5000);
+    }
+    async function openMatch(i) {
+      clearInterval(clock);
+      let x = state.rows[i];
+      current = await api("match", { id: x.id, seat: x.seat });
+      $("detail").innerHTML =
+        "<h2>" +
+        E(x.deck) +
+        " · " +
+        wl(x) +
+        "</h2><small>" +
+        E(x.event) +
+        " · " +
+        E(x.id) +
+        "</small><p>Recorded perspectives: " +
+        state.rows
+          .filter((y) => y.id === x.id)
+          .map(
+            (y) =>
+              '<button onclick="openMatch(' +
+              y.i +
+              ')" class="' +
+              (x === y ? "active" : "") +
+              '">' +
+              E(y.author) +
+              " · Seat " +
+              y.seat +
+              "</button>",
+          )
+          .join(" ") +
+        "</p><div class=row><b>Game 1: " +
+        E(x.first) +
+        " · Full: " +
+        E(x.arch) +
+        '</b><button onclick="changeLabel()">Correct</button>' +
+        (x.arch === "Pending"
+          ? '<button onclick="changeLabel(true)">Assign from dated snapshot</button>'
+          : "") +
+        "</div><details><summary>Deck, evidence & corrections</summary><p>" +
+        list(x.main) +
+        "</p><b>Sideboard</b><p>" +
+        list(x.side) +
+        "</p>" +
+        E(x.read?.period) +
+        " " +
+        (x.read?.scores || [])
+          .slice(0, 3)
+          .map((t) => E(t[1]) + " " + Number(t[0]).toFixed(2) + " pts")
+          .join(" · ") +
+        "<p>" +
+        E(JSON.stringify(x.changes || [])) +
+        "</p></details><div class=row>" +
+        current.games
+          .map(
+            (g, n) =>
+              '<button onclick="game(' +
+              n +
+              ')">Game ' +
+              (n + 1) +
+              " · " +
+              wl(g) +
+              " · " +
+              pos(g) +
+              "</button>",
+          )
+          .join("") +
+        "</div><div id=game></div>";
+      if (!dlg.open) dlg.showModal();
+      game(0);
+    }
+    async function changeLabel(assign = false) {
+      let x = current,
+        name = assign
+          ? ""
+          : prompt("Correct opponent archetype for this seat", x.arch);
+      if (!assign && !name) return;
+      await api(assign ? "assign" : "correct", {
+        name,
+        id: x.id,
+        seat: x.seat,
+      });
+      await load();
+      openMatch(
+        state.rows.findIndex((y) => y.id === x.id && y.seat === x.seat),
+      );
+    }
+    function game(n) {
+      clearInterval(clock);
+      let g = current.games[n],
+        frames = g.frames;
+      $("game").innerHTML =
+        "<h2>Game " +
+        (n + 1) +
+        "</h2><div class=win>In · " +
+        list(g.boardin) +
+        "</div><div class=loss>Out · " +
+        list(g.boardout) +
+        "</div>" +
+        g.offers
+          .map((a, i) => "<p>Offer " + (i + 1) + " " + chips(a) + "</p>")
+          .join("") +
+        "<p>Kept · " +
+        chips(g.kept) +
+        "</p><details><summary>Opponent cards seen</summary>" +
+        chips(g.seen) +
+        "</details>" +
+        (frames.length
+          ? "<h3>Event replay</h3><div class=row><button id=prev>←</button><button id=play>Play</button><button id=next>→</button><select id=turn></select><small id=frame></small></div><input type=range id=slider min=0 max=" +
+            (frames.length - 1) +
+            " value=0><div id=arena></div><small>Reconstructed from this seat only. Board grouped by owner. Hidden information and some transitions are unavailable.</small>"
+          : "<p>Replay and hand details may be omitted from shared files.</p>");
+      if (!frames.length) return;
+      let s = $("slider"),
+        turn = $("turn"),
+        b = $("play");
+      turn.innerHTML = distinct(frames.map((f) => f.turn))
+        .map(
+          (t) =>
+            '<option value="' +
+            frames.findIndex((f) => f.turn === t) +
+            '">Turn ' +
+            Number(t) +
+            "</option>",
+        )
+        .join("");
+      function stop() {
+        clearInterval(clock);
+        b.textContent = "Play";
+      }
+      function paint() {
+        let i = +s.value,
+          f = frames[i];
+        turn.value = frames.findIndex((z) => z.turn === f.turn);
+        $("frame").textContent =
+          i +
+          1 +
+          " / " +
+          frames.length +
+          " · " +
+          (f.active === 1 ? "Player" : "Opponent") +
+          " active";
+        $("arena").innerHTML =
+          "<b>Opponent · " +
+          E(f.life[1]) +
+          " life · " +
+          E(f.foe) +
+          " in hand</b><div>" +
+          chips(f.board[1]) +
+          "</div><hr><em>" +
+          f.events
+            .map(
+              ([a, c, u]) =>
+                (u === 1 ? "Player" : u === 2 ? "Opponent" : "Arena") +
+                " · " +
+                E(a) +
+                " " +
+                E(c),
+            )
+            .join(" / ") +
+          "</em><div>Stack · " +
+          chips(f.stack) +
+          "</div><hr><b>Player · " +
+          E(f.life[0]) +
+          " life</b><div>" +
+          chips(f.board[0]) +
+          "</div><p>Hand · " +
+          chips(f.hand) +
+          "</p>";
+        if (i === frames.length - 1) stop();
+      }
+      turn.onchange = () => {
+        s.value = turn.value;
+        paint();
+      };
+      s.oninput = paint;
+      $("prev").onclick = () => {
+        s.stepDown();
+        paint();
+      };
+      $("next").onclick = () => {
+        s.stepUp();
+        paint();
+      };
+      b.onclick = () => {
+        if (b.textContent === "Pause") return stop();
+        if (+s.value === frames.length - 1) s.value = 0;
+        b.textContent = "Pause";
+        clock = setInterval(() => $("next").click(), 500);
+      };
+      paint();
+    }
+    dlg.onclose = () => clearInterval(clock);
+    load();
+    setInterval(() => {
+      if (!dlg.open && tab !== 5 && $("view")) load();
+    }, 30000);
+  </script>
+</html>

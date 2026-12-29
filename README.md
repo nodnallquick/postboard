@@ -1,0 +1,26 @@
+# Lantern Arena
+
+A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Untapped or MTGDecks requests are made.
+
+## Run
+
+1. Extract this directory. Double-click Start.bat or run `py -3 app.py` in PowerShell for diagnostics. The interface opens at http://127.0.0.1:8765/ . Closing the browser leaves the process running. Settings & sharing → Stop tracker shuts it down. Start it again after a reboot.
+2. Enter your display name without the numeric suffix and your MTGA_Data directory under Settings & sharing. Save & watch. The tracker checks local UTC_Log files in Logs recursively every 30 seconds and reads the latest Downloads/Raw/Raw_CardDatabase_*.mtga read-only. Refresh after the first scan. The initial import can take several seconds. It requires both a completed match and the relevant detailed log messages. A missing or unsupported match may be skipped.
+3. To import archived sessions, use a separate folder named MTGA_Data with Logs and Downloads/Raw subfolders, then return to the live path with the same player. Keep one player per data directory. Local SQLite and references live under %USERPROFILE%\LanternArena. Set LANTERN_HOME to use another folder. Back up that folder while stopped. Keep private files outside the source folder.
+4. Use Matches → Review for each game's hands, sideboarding, event replay and manual corrections. The dashboard refreshes every 30 seconds outside Settings and Review. Times are UTC.
+
+## Archetypes and plans
+
+Put one user-authorized averaged Arena text list per archetype in References/YYYY-MM-DD_YYYY-MM-DD inside the data directory. Use 14 inclusive UTC dates ending on the match's start date. Example folder 2026-12-16_2026-12-29. File name is the archetype. Use Deck, quantity/name lines and optional Sideboard. At least two averages are needed. Sync files manually by end date or let today's folder load at startup and daily rollover. This release does not download external data.
+
+The first assigned labels and evidence are saved per seat. Sync never rewrites them. Pending matches can be assigned individually using a matching dated snapshot or corrected manually. Unknown and Ambiguous are abstentions. First-game evidence ignores sideboard-only cards. Full reads count sideboard-only hits at quarter weight. Observed cards may include generated cards. The matrix and guide use the saved full-match read, so they can include information learned later. Each guide groups exact swaps vs game one within a single build and matchup. It ranks plans by (wins + 2)/(games + 4) and suggests only plans seen in at least three unique matches. This is descriptive, not proof of causality. Pending and ambiguous groups do not generate recommendations.
+
+## Sharing
+
+Use Settings & sharing to export all personal matches or the current personal selection. Review JSON before sharing. This excludes friends' seats, names from the log roster, raw logs, credentials, and by default opening hands and replay frames. It still includes timestamps, UUIDs, deck names, lists, results, labels, opponent cards and swaps. Share only with consent. A full export reveals private card information. Import trusted Lantern v1 JSON files under 99 MB using stable aliases. Split larger exports using deck/version filters. No sync server is needed.
+
+A match UUID and seat identify one perspective. Shared views can be switched during review. Personal uses your seat. Shared uses imported seats only, optionally filtered by contributor. Combined picks your seat first, otherwise the lower available seat, before deck filtering. This prevents double counting in all metrics. Choose a contributor explicitly to inspect the other side of a mirror. Opposite outcomes must be complementary. A matching same-seat import can add omitted frames from the same contributor. Reimports otherwise skip duplicates. Your local observation supersedes a previously shared copy of the same seat. A match with only one recorded game, such as an early concession, still counts once.
+
+## Limits
+
+Tested with the supplied Standard BO3 log format. Other queues, client versions, disconnects, incomplete logs, draws and unusual deck formats may have missing or misidentified data. Deck titles are inferred from preceding summaries. Versions are grouped by exact main and side counts. Replay reconstructs logged state changes, not Arena rules or animations. It groups the battlefield by owner, not controller. Hidden choices, some tokens, attacks, targets and abilities may be missing. Mulligan offers use observed hand changes. This release does not perform automated strategic reviews. See HANDOFF.md.

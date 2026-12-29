@@ -1,0 +1,428 @@
+from core import database, decode, rank, window, parse, segments
+from collections import Counter
+from datetime import datetime, timezone, date
+from pathlib import Path
+import sqlite3, json, uuid
+import http.server, os, threading, time, webbrowser, secrets, zlib, sys
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path(os.environ.get("LANTERN_HOME", Path.home() / "LanternArena")).resolve()
+HOME.mkdir(exist_ok=True, parents=True)
+PORT = int(os.getenv("LANTERN_PORT", "8765"))
+HOST = f"127.0.0.1:{PORT}"
+TOKEN = secrets.token_hex(24)
+status = "Waiting for Arena folder"
+wake = threading.Event()
+
+
+def conn():
+    c = sqlite3.connect(HOME / "matches.sqlite", timeout=20)
+    c.execute("pragma foreign_keys=ON")
+    return c
+
+
+with conn() as db:
+    db.executescript("""
+ CREATE TABLE IF NOT EXISTS views(mid TEXT,seat INTEGER,local INTEGER,author TEXT,summary TEXT,payload BLOB,PRIMARY KEY(mid,seat));
+ CREATE UNIQUE INDEX IF NOT EXISTS own ON views(mid) WHERE local=1;
+ CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
+ CREATE TABLE IF NOT EXISTS snapshots(day TEXT PRIMARY KEY,body TEXT);
+ """)
+
+
+def get(k, default=None):
+    with conn() as c:
+        r = c.execute("select v from settings where k=?", (k,)).fetchone()
+    return json.loads(r[0]) if r else default
+
+
+def put(k, v):
+    with conn() as c:
+        c.execute("insert or replace into settings values(?,?)", (k, json.dumps(v)))
+
+
+def require(cond):
+    if not cond:
+        raise ValueError("Invalid Lantern data or conflicting perspective")
+
+
+def label(x):
+    require(type(x) == str and 0 < len(x.strip()) <= 200 and x.isprintable())
+    return x.strip()
+
+
+def pack(x):
+    return zlib.compress(json.dumps(x, separators=(",", ":")).encode(), 2)
+
+
+def unpack(x):
+    return json.loads(zlib.decompress(x))
+
+
+def summary(x):
+    return {
+        **x,
+        "games": [{k: v for k, v in g.items() if k != "frames"} for g in x["games"]],
+    }
+
+
+def counts(d):
+    require(type(d) == dict and len(d) <= 300)
+    for k, n in d.items():
+        label(k)
+        require(type(n) == int and 0 < n <= 300)
+    return Counter(d)
+
+
+def strings(a):
+    require(type(a) == list and len(a) <= 1000)
+    for s in a:
+        label(s)
+
+
+def validate(x):
+    x["id"] = str(uuid.UUID(x["id"]))
+    require(type(x["seat"]) == int and x["seat"] in (1, 2) and type(x["win"]) == bool)
+    label(x["deck"])
+    label(x["event"])
+    datetime.fromisoformat(x["date"])
+    main, side = counts(x["main"]), counts(x["side"])
+    require(type(x["games"]) == list and 1 <= len(x["games"]) <= 5)
+    for g in x["games"]:
+        require(type(g["win"]) == bool and type(g["play"]) in (bool, type(None)))
+        require(counts(g["boardout"]) <= main and counts(g["boardin"]) <= side)
+        strings(g["seen"])
+        strings(g["kept"])
+        require(type(g["offers"]) == list and type(g["frames"]) == list)
+        for a in g["offers"]:
+            strings(a)
+        for f in g["frames"]:
+            require(
+                type(f["turn"]) == int
+                and f["active"] in (1, 2)
+                and len(f["life"]) == 2
+                and len(f["board"]) == 2
+                and type(f["events"]) == list
+            )
+            for a in [f["hand"], f["stack"], *f["board"]]:
+                strings(a)
+            for action, name, owner in f["events"]:
+                label(action)
+                label(name)
+                require(owner in (0, 1, 2))
+
+
+def classify(c, x):
+    day = x["date"][:10]
+    row = c.execute("select body from snapshots where day=?", (day,)).fetchone()
+    if not row:
+        return
+    idx = json.loads(row[0])
+    games = x["games"]
+    first = rank(games[0]["seen"], idx, True)
+    full = rank(set(k for g in games for k in g["seen"]), idx, False)
+    x.update(
+        arch=full[0],
+        first=first[0],
+        read=dict(
+            period=window(date.fromisoformat(day)),
+            at=datetime.now(timezone.utc).isoformat(),
+            scores=full[1],
+            opening=first[1],
+        ),
+    )
+
+
+def write(c, x, local, author):
+    c.execute(
+        "insert or replace into views values(?,?,?,?,?,?)",
+        (x["id"], x["seat"], int(local), author, json.dumps(summary(x)), pack(x)),
+    )
+
+
+def ingest(rows, local, author):
+    result = Counter()
+    with conn() as c:
+        c.execute("begin immediate")
+        for x in rows:
+            if not local:
+                validate(x)
+            mid = x["id"]
+            seat = x["seat"]
+            prior = c.execute(
+                "select seat,local,summary from views where mid=?", (mid,)
+            ).fetchall()
+            same = next((r for r in prior if r[0] == seat), None)
+            if same and (same[1] or not local):
+                if not same[1] and not local:
+                    old, _, source = fetch(c, mid, seat)
+                    if (
+                        len(old["games"]) == len(x["games"])
+                        and old["win"] == x["win"]
+                        and old["main"] == x["main"]
+                        and old["side"] == x["side"]
+                        and source == author
+                        and not any(g["frames"] for g in old["games"])
+                        and any(g["frames"] for g in x["games"])
+                    ):
+                        for a, b in zip(old["games"], x["games"]):
+                            require(
+                                a["win"] == b["win"]
+                                and a["boardin"] == b["boardin"]
+                                and a["boardout"] == b["boardout"]
+                            )
+                            for k in ("frames", "kept", "offers"):
+                                a[k] = b[k]
+                        write(c, old, False, source)
+                        result["replay upgrades"] += 1
+                        continue
+                result["duplicates"] += 1
+                continue
+            for n, own, body in prior:
+                if n == seat:
+                    continue
+                y = json.loads(body)
+                require(
+                    y["win"] != x["win"]
+                    and [g["win"] for g in y["games"]]
+                    == [not g["win"] for g in x["games"]]
+                )
+            if not local:
+                for k in ("arch", "first"):
+                    x[k] = label(x.get(k, "Pending"))
+                x.pop("read", None)
+                x.pop("changes", None)
+            else:
+                x.update(arch="Pending", first="Pending")
+            if x["arch"] == "Pending":
+                classify(c, x)
+            write(c, x, local, author)
+            result[
+                "new matches" if not prior else "added or upgraded perspectives"
+            ] += 1
+    return dict(result)
+
+
+def listing():
+    with conn() as c:
+        return [
+            dict(json.loads(body), local=bool(own), author=a)
+            for own, a, body in c.execute(
+                "select local,author,summary from views order by local desc,seat,mid"
+            )
+        ]
+
+
+def fetch(c, mid, seat):
+    r = c.execute(
+        "select payload,local,author from views where mid=? and seat=?", (mid, seat)
+    ).fetchone()
+    if not r:
+        raise ValueError("Unknown match")
+    return unpack(r[0]), r[1], r[2]
+
+
+def sync(day):
+    end = date.fromisoformat(day)
+    require(end <= datetime.now(timezone.utc).date() and end.isoformat() == day)
+    folder = HOME / "References" / window(end)
+    folder.mkdir(parents=True, exist_ok=True)
+    d = {p.stem: parse(p.read_text("utf-8-sig")) for p in sorted(folder.glob("*.txt"))}
+    if len(d) < 2:
+        raise ValueError("Need 2+ average deck files in " + str(folder))
+    with conn() as c:
+        c.execute("insert or replace into snapshots values(?,?)", (day, json.dumps(d)))
+    return str(len(d)) + " averages loaded. Existing labels unchanged."
+
+
+def watch():
+    global status
+    filesig = None
+    lastday = ""
+    oldfolder = None
+    names = None
+    lastsync = ""
+    while True:
+        try:
+            day = datetime.now(timezone.utc).date().isoformat()
+            if day != lastday:
+                lastday = day
+                try:
+                    lastsync = sync(day)
+                except ValueError as e:
+                    lastsync = str(e)
+            cfg = get("config")
+            if cfg:
+                folder = Path(cfg["folder"])
+                files = list((folder / "Logs").rglob("UTC_Log*.log"))
+                if not files:
+                    raise ValueError("No UTC logs found under MTGA_Data/Logs")
+                sig = (
+                    cfg["player"],
+                    {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for p in files},
+                )
+                if folder != oldfolder:
+                    names = database(folder)
+                    oldfolder = folder
+                if filesig != sig:
+                    status = "Reading Arena logs…"
+                    # Only re-read changed sessions and the preceding file for a reconnect.
+                    ordered = sorted(files, key=lambda p: p.stat().st_mtime)
+                    changed = [
+                        i
+                        for i, p in enumerate(ordered)
+                        if not filesig
+                        or filesig[0] != cfg["player"]
+                        or filesig[1].get(str(p)) != sig[1][str(p)]
+                    ]
+                    batch = [
+                        ordered[i]
+                        for i in sorted(
+                            {j for i in changed for j in (i - 1, i) if j >= 0}
+                        )
+                    ]
+                    groups, titles = segments(batch)
+                    with conn() as c:
+                        known = {
+                            r[0]
+                            for r in c.execute("select mid from views where local=1")
+                        }
+                    added = []
+                    for mid, parts in groups.items():
+                        if mid in known:
+                            continue
+                        x = decode(
+                            mid, "".join(parts), titles[mid], cfg["player"], names
+                        )
+                        if x:
+                            added.append(x)
+                    if added:
+                        ingest(added, True, "You")
+                    filesig = sig
+                status = "Watching Arena · " + time.strftime("%H:%M")
+        except Exception as e:
+            status = "Check setup: " + (str(e) or "Missing Arena card database")
+        wake.wait(30)
+        wake.clear()
+
+
+def api(path, q):
+    if path == "stop":
+        threading.Thread(target=server.shutdown, daemon=True).start()
+        return "Tracker stopped"
+    if path == "state":
+        with conn() as c:
+            dates = [a for (a,) in c.execute("select day from snapshots")]
+        return dict(
+            rows=listing(),
+            config=get("config", {}),
+            status=status,
+            home=str(HOME),
+            dates=dates,
+        )
+    if path == "config":
+        folder = Path(q["folder"])
+        require(
+            folder.is_absolute()
+            and not str(folder).startswith(("\\", "//"))
+            and folder.name.lower() == "mtga_data"
+            and (folder / "Logs").is_dir()
+        )
+        cfg = get("config", {})
+        if cfg and cfg["player"].casefold() != q["player"].strip().casefold():
+            raise ValueError("Use a separate LANTERN_HOME for a different player.")
+        put("config", dict(folder=str(folder), player=label(q["player"])))
+        wake.set()
+        return "Watching enabled"
+    if path == "sync":
+        return sync(q["day"])
+    if path == "import":
+        require(q["data"]["version"] == 1 and type(q["data"]["matches"]) == list)
+        author = label(q["author"])
+        require(author != "You")
+        return ingest(q["data"]["matches"], False, author)
+    if path == "export":
+        with conn() as c:
+            rows = []
+            for mid, raw in c.execute("select mid,payload from views where local=1"):
+                if mid not in q["ids"]:
+                    continue
+                x = unpack(raw)
+                x.pop("changes", None)
+                x.pop("read", None)
+                if not q["full"]:
+                    for g in x["games"]:
+                        g.update(offers=[], kept=[], frames=[])
+                rows.append(x)
+            return dict(version=1, matches=rows)
+    with conn() as c:
+        c.execute("begin immediate")
+        x, own, a = fetch(c, q["id"], q["seat"])
+        if path == "match":
+            return x
+        if path == "correct":
+            new = label(q["name"])
+            x.setdefault("changes", []).append(
+                [datetime.now(timezone.utc).isoformat(), x["arch"], new]
+            )
+            x["arch"] = new
+        elif path == "assign":
+            require(x["arch"] == "Pending" and not x.get("changes"))
+            classify(c, x)
+            if x["arch"] == "Pending":
+                raise ValueError("Sync averages ending on " + x["date"][:10] + " first")
+        else:
+            raise ValueError("Unknown operation")
+        write(c, x, own, a)
+        return x["arch"]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, b, mime="application/json", code=200):
+        self.send_response(code)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.headers.get("Host") != HOST or self.path != "/":
+            return self.send_error(404)
+        self.respond(
+            (ROOT / "index.html").read_bytes().replace(b"__TOKEN__", TOKEN.encode()),
+            "text/html",
+        )
+
+    def do_POST(self):
+        if (
+            self.headers.get("Host") != HOST
+            or self.headers.get("Origin") != "http://" + HOST
+            or self.headers.get("X-Lantern") != TOKEN
+        ):
+            return self.send_error(403)
+        try:
+            n = int(self.headers["Content-Length"])
+            require(0 < n < 100_000_000)
+            out = api(self.path[1:], json.loads(self.rfile.read(n)))
+            b = json.dumps(out, allow_nan=False).encode()
+        except Exception as e:
+            return self.respond(json.dumps(str(e)[:300]).encode(), code=400)
+        self.respond(b)
+
+
+if __name__ == "__main__":
+    url = "http://" + HOST + "/"
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        webbrowser.open(url)
+        sys.exit()
+    threading.Thread(target=watch, daemon=True).start()
+    if "--silent" not in sys.argv:
+        webbrowser.open(url)
+    server.serve_forever()
