@@ -348,7 +348,9 @@ const HELP = {
   "matches.Games": "Each square is one game, in order. W is a win and L is a loss.",
   Wins: "The share of these games you won. The small number is wins, then losses.",
   suggested: "Starts from the plan you usually play here and changes it only when your games against this deck back a swap at 90% sure or more, with at least 10 games on each side. Weaker signs from all your matchups are listed as ideas to test. 50% sure means it can't tell.",
-  helps: "How sure PostBoard is that you win more when you've drawn this card by turn 5. For cards you bring in, higher is better. For cards you take out, lower is better. Below it are your records when you drew it and when you didn't. Dimmed means there are too few games to trust.",
+  right: "How likely this swap is right, from how you've done in games where you drew the card by turn 5 against games where you didn't. Higher is better in both lists. 50% means it can't tell, and 80% or more is a good sign. A low number is a swap to question, but the plan only changes once your games are 90% sure of something better.",
+  "Played more": "Cards this plan kept in the deck, or brought in more of, compared with the plan above.",
+  "Played fewer": "Cards this plan took out, or brought in fewer of, compared with the plan above.",
   plan: "Each plan is the exact set of cards you swapped after game 1. The best one has won most often, with short lucky runs held back: it ranks by (wins + 2) ÷ (games + 4). These are your results, not proof the plan caused them.",
   impact: "For each card, how you do when you've drawn it by turn 5 against when it's still in your deck, in game 1 and again after sideboarding. It's a hint, not proof: your opponent swaps cards too, and with this many cards one or two will stand out by luck.",
   "What it suggests": "What the two records say about swapping this card. It leans on the games after sideboarding, then checks whether game 1 agrees. When both agree, trust it more.",
@@ -1072,7 +1074,7 @@ function overview() {
     ${
       foe
         ? (post.length && !UNREAD.includes(foe)
-            ? (({ top, best }) => planHtml(top, best))(rankPlans(post))
+            ? planPanel(planFor(foe, postboard(games(build))), rankPlans(post).top, '<p><a href="#sideboard">Compare your plans</a></p>')
             : "") + (UNREAD.includes(foe) ? "" : theirPlays(foe)) + `<div class="block"><h2>Matches</h2>${matchTable("recent", pool)}</div>`
         : `<div class="block"><div class="head"><h2>Most played matchups</h2><a href="#matchups">All matchups</a></div>${table({
       id: "top",
@@ -1263,11 +1265,6 @@ function rankPlans(list) {
     top = best || plans[0];
   return { best, top, rest: plans.filter((p) => p !== top) };
 }
-const planHtml = (top, best) => `<section class="plan"><div class="head">${titled("Your best sideboard plan", "plan")}
-    <span>${rateHtml(top.b)} in ${plural(top.n, "match", "matches")}</span></div>
-    ${best ? "" : `<p class="quiet">Tried in fewer than three matches, so it may not hold up.</p>`}
-    ${swap(top.g)}</section>`;
-
 /* A plan suggested by the data. It starts from the usual plan against this opponent and
    changes it only on strong evidence from this matchup. Weaker evidence from every
    matchup is offered as an idea to test, never applied. */
@@ -1396,77 +1393,75 @@ function suggest(foe, post) {
 const surePct = (p) => Math.min(99, Math.max(1, Math.round(100 * p))) + "%",
   trade = (t) => `1 more ${cardName(t.i)}, 1 fewer ${cardName(t.o)}`;
 
-/* Plans side by side: a column each, a row per card, so what differs stands out. */
-const PLANS = 5;
-function planGrid(top, rest, foe) {
+/* The plan to follow against one opponent: what goes in, what comes out, and how sure
+   the games are about each swap. One scale for both lists, where higher is better. */
+const seated = (a) => a.filter((g) => seat === "Either" || g.play === (seat === "Play")),
+  // Learned from every matchup, even when the page shows one.
+  planFor = (foe, gs) => early && suggest(foe, gs);
+function planPanel(plan, top, foot = "") {
   loadEarly();
-  const all = [top, ...rest],
-    shown = by3.plans === "all" ? all : all.slice(0, PLANS),
-    // Learned from every matchup, even when the page shows one.
-    wide = postboard(games(build)).filter((g) => seat === "Either" || g.play === (seat === "Play")),
-    data = early && suggest(foe, wide),
-    lead = data || top,
-    used = (key) => {
-      const n = new Map(Object.entries(lead.g[key]).map(([c, k]) => [c, k * 0.01]));
-      for (const p of all) for (const [c, k] of Object.entries(p.g[key])) n.set(c, (n.get(c) || 0) + k * p.b.length);
-      return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
-    },
-    count = (n) => n || '<span aria-hidden="true">–</span><span class="sr">None</span>',
-    cell = (p, key, c) => {
-      const n = p.g[key][c] || 0;
-      return `<td class="${p === lead ? "best" : n === (lead.g[key][c] || 0) ? "" : "differs"}">${count(n)}</td>`;
-    },
-    // For cards coming in, sure is good. For cards going out, it's the other way round.
-    helps = (key, c) => {
-      if (!data.g[key][c]) return '<td class="best helps"></td>';
-      if (isLand(c)) return '<td class="best helps"><span>Land</span></td>';
-      const e = data.effect(c),
-        fit = key === "boardin" ? e.helps : 1 - e.helps,
-        tone = e.level === "early" ? "thin" : fit >= 0.8 ? "good" : fit <= 0.2 ? "bad" : "";
-      return `<td class="best helps"><b class="${tone}">${surePct(e.helps)}</b><span>${e.level === "early" ? "Too early" : `${rec(e.drew)}, ${rec(e.not)}`}</span></td>`;
-    },
-    wideSpan = shown.length + 1 + (data ? 2 : 0),
-    part = (title, key) => {
-      const list = used(key).filter((c) => lead.g[key][c] || shown.some((p) => p.g[key][c]));
-      return `<tbody><tr class="part"><th scope="rowgroup" colspan="${wideSpan}">${title}</th></tr>${
+  if (!early) return earlyWait();
+  const { boardin, boardout } = (plan || top).g,
+    lines = (title, part, coming) => {
+      const list = entries(part);
+      return `<div><h3><span>${title}</span>${plan && list.length ? `<span>Right call${tip("right", "Right call", "right-" + title)}</span>` : ""}</h3><ul>${
         list
-          .map((c) => `<tr><th scope="row">${cardName(c)}</th>${data ? cell(data, key, c) + helps(key, c) : ""}${shown.map((p) => cell(p, key, c)).join("")}</tr>`)
-          .join("") || `<tr><th scope="row" class="quiet">Nothing</th><td colspan="${wideSpan - 1}"></td></tr>`
-      }</tbody>`;
-    };
-  return `${
-    !early
-      ? earlyWait()
-      : data
-        ? `<section class="plan suggested"><div>${titled("Suggested plan", "suggested")}
-            <p>${
-              data.made.length
-                ? `Your usual plan with ${data.made.length > 1 ? "changes" : "one change"} your games support: ${data.made.map((t) => `${trade(t)} (${surePct(t.sure)} sure)`).join("; ")}.`
-                : "This is your usual plan. Your games don't support a change to it yet."
-            }</p>${
-              data.ideas.length
-                ? `<p class="quiet">${data.ideas.length > 1 ? "Ideas" : "Idea"} to test, from all your matchups: ${data.ideas.map((t) => `${trade(t)} (${surePct(t.sure)} sure)`).join("; ")}.</p>`
+          .map(([c, n]) => {
+            const e = plan && !isLand(c) && plan.effect(c),
+              p = e && (coming ? e.helps : 1 - e.helps);
+            return `<li><b>${n}</b><span>${cardName(c)}</span>${
+              e
+                ? `<span class="odds${e.level === "early" ? " thin" : p >= 0.8 ? " good" : p <= 0.2 ? " bad" : ""}"><i aria-hidden="true"><i style="width:${100 * p}%"></i></i>${surePct(p)}${e.level === "early" ? '<span class="sr">, too few games to trust</span>' : ""}</span>`
                 : ""
-            }</div>${
-              data.sure === null
-                ? ""
-                : `<p class="sure"><b>${surePct(data.sure)} sure</b><span>the cards coming in help more than the cards going out</span></p>`
-            }</section>`
-        : `<section class="plan suggested"><div>${titled("Suggested plan", "suggested")}<p>No suggestion yet, because none of these plans fits your current deck list.</p></div></section>`
-  }
-  <section class="block">${titled("Compare plans", "plan")}
-    ${wideSpan > 2 ? `<p class="quiet">Copies swapped in each plan. Shaded numbers differ from ${data ? "the suggested plan" : "your best plan"}.</p>` : ""}
-    <div class="scroll plans"><table aria-label="Sideboard plans compared card by card">
-      <thead><tr><th scope="col">Card</th>${
-        data ? `<th scope="col" class="best"><b>Suggested</b></th><th scope="col" class="best helps"><b>Sure it helps</b>${tip("helps", "Sure it helps")}<span>Drew it, didn't</span></th>` : ""
-      }${shown
-        .map(
-          (p, i) =>
-            `<th scope="col" class="${p === lead ? "best" : ""}"><span>${i ? "Plan " + (i + 1) : "Best so far"}</span><b class="${verdict(p.b)}">${rec(p.b)}</b><span>${plural(p.n, "match", "matches")}</span></th>`,
-        )
-        .join("")}</tr></thead>
-      ${part("Bring in", "boardin")}${part("Take out", "boardout")}
-    </table></div>
+            }</li>`;
+          })
+          .join("") || '<li class="quiet">Nothing</li>'
+      }</ul></div>`;
+    },
+    thin = plan && [...Object.keys(boardin), ...Object.keys(boardout)].some((c) => !isLand(c) && plan.effect(c).level === "early"),
+    swaps = (list) => list.map((t) => `${trade(t)} (${surePct(t.sure)} sure)`).join("; ");
+  return `<section class="plan"><div class="head"><div>${titled(plan ? "Suggested plan" : "Your best plan so far", plan ? "suggested" : "plan")}
+      <p class="quiet">${
+        !plan
+          ? `None of your plans here fits your current list, so this is the one that went best: ${rec(top.b)} in ${plural(top.n, "match", "matches")}.`
+          : plan.made.length
+            ? `Your usual plan, changed where your games support it: ${swaps(plan.made)}.`
+            : "Your usual plan. Your games don't support changing it yet."
+      }</p></div>${plan && plan.sure !== null ? `<p class="sure"><b>${surePct(plan.sure)} sure</b><span>the cards going in beat the ones coming out</span></p>` : ""}</div>
+    <div class="swap">${lines("Bring in", boardin, true)}${lines("Take out", boardout, false)}</div>
+    ${thin ? `<p class="quiet small">Faded numbers come from fewer than ${NEED} games with the card or without it.</p>` : ""}
+    ${plan?.ideas.length ? `<p class="idea"><b>${plan.ideas.length > 1 ? "Ideas" : "Idea"} to test:</b> ${swaps(plan.ideas)}. Based on all your matchups.</p>` : ""}${foot}</section>`;
+}
+
+// Every plan tried, told as how its deck differed from the one above.
+const PLANS = 5;
+function otherPlans(plan, top, rest) {
+  if (!early) return "";
+  const lead = (plan || top).g,
+    all = [top, ...rest],
+    shown = by3.plans === "all" ? all : all.slice(0, PLANS),
+    net = (g, c) => (g.boardin[c] || 0) - (g.boardout[c] || 0),
+    differs = (p, way) =>
+      distinct([p.g, lead].flatMap((g) => [...Object.keys(g.boardin), ...Object.keys(g.boardout)]))
+        .map((c) => [c, way * (net(p.g, c) - net(lead, c))])
+        .filter(([, n]) => n > 0)
+        .map(([c, n]) => `<span class="line">${n} ${cardName(c)}</span>`)
+        .join(""),
+    rows = shown.map((p, i) => ({ p, i, more: differs(p, 1), fewer: differs(p, -1) }));
+  return `<section class="block">${titled("Plans you've tried", "plan")}
+    <p class="quiet">Best first, and how each differed from the ${plan ? "suggested plan" : "plan above"}.</p>
+    ${table({
+      id: "plans",
+      label: "Plans you've tried",
+      rows,
+      cols: [
+        { label: "Plan", html: ({ p, i }) => (i ? `Plan ${i + 1}` : "Best so far") },
+        { label: "Wins", cls: "num", html: ({ p }) => rateHtml(p.b) },
+        { label: "Matches", cls: "num", html: ({ p }) => p.n },
+        { label: "Played more", cls: "split", html: (r) => r.more || `<span class="quiet">${r.fewer ? "Nothing" : "Same plan"}</span>` },
+        { label: "Played fewer", html: (r) => r.fewer || (r.more ? '<span class="quiet">Nothing</span>' : "") },
+      ],
+    })}
     ${all.length > PLANS ? `<p class="note"><button id="e-plans" class="text" data-act="early" data-key="plans" data-v="${by3.plans === "all" ? "" : "all"}">${by3.plans === "all" ? "Show fewer plans" : `Show all ${all.length} plans`}</button></p>` : ""}</section>`;
 }
 
@@ -1671,7 +1666,8 @@ function sideboard() {
     { x } = list[0],
     before = pool.filter((m) => m.arch === x.arch),
     first = game1(games(before)),
-    { top, rest } = rankPlans(list);
+    { top, rest } = rankPlans(list),
+    data = planFor(x.arch, seated(postboard(games(build))));
   return `<div class="guide">
     <div class="picker">${findFoe()}
     <ul class="index" aria-label="Matchups">${known
@@ -1692,7 +1688,7 @@ function sideboard() {
           .join("")}
         <p>${headline(first, list)}</p>
       </div>
-      ${planGrid(top, rest, x.arch)}
+      ${planPanel(data, top)}${otherPlans(data, top, rest)}
       ${left}
     </div></div>
   ${cards(x.arch)}`;

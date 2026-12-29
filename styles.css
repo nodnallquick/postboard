@@ -1482,25 +1482,11 @@ tr:hover .shift .mark {
   max-width: 24rem;
 }
 
-/* One column per plan. The best is lifted; a shaded cell differs from it. */
-.suggested {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s4) var(--s8);
-  padding-block: var(--s4);
-}
-.suggested > div {
-  flex: 1 1 24rem;
-}
-.suggested p + p {
-  margin-top: var(--s1);
-}
 .sure {
-  flex: 0 1 15rem;
+  flex: 0 1 auto;
   color: var(--ink-2);
   font-size: var(--t-small);
+  text-align: right;
 }
 .sure b {
   display: block;
@@ -1508,90 +1494,43 @@ tr:hover .shift .mark {
   font-size: var(--t-title);
   font-stretch: var(--wide);
 }
-.plans .helps {
-  min-width: 8rem;
-  font-weight: 400;
+.plan > p {
+  margin-top: var(--s3);
 }
-.plans td.helps b {
-  display: inline-block;
-  min-width: 4ch;
+/* How right a swap looks: the bar fills toward certain, with a tick at a coin flip. */
+.odds {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-left: auto;
+  font-size: var(--t-body);
+  font-weight: 600;
 }
-.plans td.helps b.thin {
+.odds > i {
+  position: relative;
+  width: 5rem;
+  height: 0.375rem;
+  background: var(--rule);
+}
+.odds > i::after {
+  content: "";
+  position: absolute;
+  inset: -3px auto -3px 50%;
+  width: 1px;
+  background: var(--ink-3);
+}
+.odds > i > i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+.odds.thin {
   color: var(--ink-3);
   font-weight: 400;
 }
-.plans td.helps span {
-  padding-left: var(--s2);
-  color: var(--ink-2);
-  font-size: var(--t-small);
-}
-.plans thead .helps b {
-  display: inline;
-}
-.plans thead .helps > span {
-  font-weight: 400;
-}
-.plans thead .helps b,
-.plans thead .best > b:only-child {
-  font-size: var(--t-small);
-}
-.plans {
-  margin-top: var(--s3);
-}
-.plans table {
-  width: auto;
-}
-.plans th,
-.plans td {
-  height: 2.125rem;
-}
-.plans tbody th {
-  min-width: 13rem;
-}
-.plans thead th:not(:first-child),
-.plans td {
-  min-width: 6.25rem;
-  padding-inline: var(--s3);
-  text-align: center;
-}
-.plans thead th {
-  height: auto;
-  padding-block: var(--s2);
-  vertical-align: bottom;
-}
-.plans thead span,
-.plans thead b {
-  display: block;
-}
-.plans thead b {
-  color: var(--ink);
-  font-size: var(--t-lead);
-  line-height: 1.4;
-}
-.plans thead b.good {
-  color: var(--good);
-}
-.plans thead b.bad {
-  color: var(--bad);
-}
-.plans td {
-  color: var(--ink-2);
-}
-.plans .best {
-  background: var(--raised);
-  color: var(--ink);
-  font-weight: 600;
-}
-.plans .differs {
-  background: var(--hover);
-  color: var(--ink);
-}
-.plans .part th {
-  height: 2.5rem;
-  padding-top: var(--s4);
-  border-color: var(--edge);
-  color: var(--ink);
-  font-weight: 600;
+.odds.thin > i > i {
+  background: var(--edge);
 }
 .swap {
   display: grid;
@@ -1600,11 +1539,20 @@ tr:hover .shift .mark {
   margin-top: var(--s4);
 }
 .swap h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   padding-bottom: var(--s2);
   border-bottom: 1px solid var(--edge);
 }
+.swap h3 > span + span {
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  font-weight: 400;
+}
 .swap li {
   display: flex;
+  align-items: center;
   gap: var(--s3);
   padding: var(--s1) 0;
   font-size: var(--t-lead);
@@ -2455,7 +2403,11 @@ dialog::backdrop {
     padding-inline: var(--s4);
   }
   .plan .swap {
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--s4);
+  }
+  .sure {
+    text-align: left;
   }
   .half {
     padding-inline: var(--s2);
