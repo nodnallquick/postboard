@@ -20,7 +20,8 @@ BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
 SCALES = (1, 1.25, 1.5, 1.75, 2, 2.5, 3)
 REST, WIDE, HEIGHT = 44, 164, 44  # At 100% scaling.
 STATES = ("rest", "hover", "down")
-DEFAULT = dict(on=True, side="left", y=1)
+# Low on the left: above Arena's friends icon, below the untapped.gg tabs.
+DEFAULT = dict(on=True, side="left", y=0.9)
 SUPPORTED = os.name == "nt"
 
 # WM_, WS_ and the rest of the Win32 names used below.

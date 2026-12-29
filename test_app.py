@@ -698,6 +698,15 @@ class OverlayTests(unittest.TestCase):
             self.assertFalse(matches.playing)
         self.assertIsNone(app.overlay.Matches(lambda: None).check())
 
+    def test_the_button_starts_clear_of_untapped_tabs_and_the_friends_icon(self):
+        o = app.overlay
+        # Measured on Arena at 2560x1440: tabs end at 33% and the icon starts at 92.5%.
+        for height, scale in ((720, 1), (1080, 1), (1080, 1.5), (1440, 1), (1440, 1.5), (2160, 2)):
+            high = round(o.HEIGHT * scale)
+            _, top = o.place((0, 0, height * 16 // 9, height), o.DEFAULT["side"], o.DEFAULT["y"], 44, high)
+            self.assertGreater(top, height * 0.35)
+            self.assertLess(top + high, height * 0.925)
+
     def test_a_drag_lands_where_it_was_dropped_and_stays_on_screen(self):
         o, area = app.overlay, (100, 50, 1100, 650)
         self.assertEqual(o.place(area, "right", 1, 44, 44), (1056, 606))
