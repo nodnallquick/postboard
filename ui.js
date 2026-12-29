@@ -76,16 +76,17 @@ let state,
   plan = "", // The matchup open under Sideboard.
   search = "",
   by = "deck", // What pages group your matches by: "deck" or "archetype".
-  across = "deck", // The same choice for the matchup matrix.
+  across = "archetype", // The same choice for the matchup matrix.
   order = "recent", // How Decks is sorted.
   measure = "match", // What the matchup matrix counts.
   early = null, // First turns of every game, by match and seat.
-  by3 = { turn: 2, seat: "all", seen: 3, open: "", cards: "" }, // Choices on Early turns.
+  by3 = { turn: 2, seat: "all", seen: 3, open: "", cards: "", plans: "" }, // Choices on Early turns.
   arrive = null, // Filters to apply when the next page opens.
   info = {}, // Card details by name.
   limit = PAGE,
   sorts = {},
   pool = [],
+  build = [], // The same matches before the Against filter.
   current,
   clock,
   updating = false;
@@ -132,6 +133,7 @@ function select() {
     ),
     opps = [ALL.opp, ...distinct(inBuild.map((x) => x.arch)).sort()];
   if (!opps.includes(pick.opp)) pick.opp = ALL.opp;
+  build = inBuild;
   pool = inBuild.filter((x) => pick.opp === ALL.opp || x.arch === pick.opp);
   return { decks, versions, opps };
 }
@@ -314,7 +316,7 @@ function cards(list) {
   return `<ul class="cards">${[...n]
     .map(
       ([c, k]) =>
-        `<li class="card">${E(c)}${k > 1 ? ` <b>×${k}</b>` : ""}</li>`,
+        `<li class="card">${cardName(c)}${k > 1 ? ` <b>×${k}</b>` : ""}</li>`,
     )
     .join("")}</ul>`;
 }
@@ -343,7 +345,9 @@ const HELP = {
   "recent.Games": "Each square is one game, in order. W is a win and L is a loss.",
   "matches.Games": "Each square is one game, in order. W is a win and L is a loss.",
   Wins: "The share of these games you won. The small number is wins, then losses.",
-  plan: "The cards you swapped in and out that have won most often against this deck. It needs three matches with the same swaps before PostBoard suggests it.",
+  suggested: "Starts from the plan you usually play here and changes it only when your games against this deck back a swap at 90% sure or more, with at least 10 games on each side. Weaker signs from all your matchups are listed as ideas to test. 50% sure means it can't tell.",
+  helps: "How sure PostBoard is that you win more when you've drawn this card by turn 5. For cards you bring in, higher is better. For cards you take out, lower is better. Below it are your records when you drew it and when you didn't. Dimmed means there are too few games to trust.",
+  plan: "Each plan is the exact set of cards you swapped after game 1. The best one has won most often, with short lucky runs held back: it ranks by (wins + 2) ÷ (games + 4). These are your results, not proof the plan caused them.",
   impact: "For each card, how you do when you've drawn it by turn 5 against when it's still in your deck, in game 1 and again after sideboarding. It's a hint, not proof: your opponent swaps cards too, and with this many cards one or two will stand out by luck.",
   "What it suggests": "What the two records say about swapping this card. It leans on the games after sideboarding, then checks whether game 1 agrees. When both agree, trust it more.",
   "Your swaps": "How often you took this card out, or put more of it in, across your games after sideboarding.",
@@ -392,6 +396,7 @@ const tip = (key, name = key, id = key) =>
   words = (html) => html.replace(/<[^>]*>/g, " ").trim(),
   titled = (title, key) => `<div class="titled"><h2>${title}</h2>${tip(key, words(title))}</div>`;
 
+const edge = 8; // Closest a popover gets to the window.
 let tipFor = null,
   tipWait = 0;
 function showTip(at) {
@@ -405,7 +410,6 @@ function showTip(at) {
   box.showPopover();
   const a = at.getBoundingClientRect(),
     b = box.getBoundingClientRect(),
-    edge = 8,
     left = Math.max(edge, Math.min(a.left + a.width / 2 - b.width / 2, document.documentElement.clientWidth - b.width - edge)),
     above = a.top - b.height - 4;
   box.style.left = left + "px";
@@ -440,6 +444,93 @@ document.addEventListener("keydown", (e) => {
   hideTip();
 });
 document.addEventListener("scroll", hideTip, true);
+
+/* Names of decks and archetypes lead to their pages: your own to its results, an
+   opponent's to the matchup. Opponents nobody could name have no page. */
+const deckLink = (name, kind = "deck") =>
+    `<button class="text" data-act="deck" data-by="${kind}" data-deck="${E(name)}">${E(name)}</button>`,
+  foeLink = (name, deck) =>
+    UNREAD.includes(name)
+      ? E(name)
+      : `<button class="text" data-act="${deck ? "dig" : "against"}" ${deck ? `data-deck="${E(deck)}" ` : ""}data-opp="${E(name)}">${E(name)}</button>`,
+  // Results for an opponent whatever you played.
+  anyLink = (name) => `<button class="text" data-act="digAll" data-opp="${E(name)}">${E(name)}</button>`;
+
+/* A card's name shows the card itself on hover, focus or tap. One name in each list
+   takes the Tab key and the arrow keys move between the rest, so long tables don't
+   become long tab trails. */
+const cardName = (c) =>
+  /^[#?]/.test(c) ? E(c) : `<span class="cardname" data-peek="${E(c)}" tabindex="-1">${E(c)}</span>`,
+  LISTS = "table, ul, ol, p";
+let peekFor = null,
+  peekWait = 0;
+function rove(root) {
+  const seen = new Set();
+  for (const el of root.querySelectorAll(".cardname")) {
+    const list = el.closest(LISTS);
+    if (!seen.has(list)) el.tabIndex = 0;
+    seen.add(list);
+  }
+}
+async function showPeek(at) {
+  clearTimeout(peekWait);
+  if (peekFor === at) return;
+  hidePeek();
+  peekFor = at;
+  const c = at.dataset.peek;
+  if (!(c in info)) await learn([c]);
+  // The pointer may have moved on while Scryfall answered.
+  if (peekFor !== at || !at.isConnected || !scan(c)) return;
+  const box = $("peek");
+  box.innerHTML = `<span>${E(c)}</span><img src="${scan(c)}" alt="" />`;
+  box.showPopover();
+  const a = at.getBoundingClientRect(),
+    b = box.getBoundingClientRect(),
+    wide = document.documentElement.clientWidth,
+    right = a.right + 12,
+    left = right + b.width + edge <= wide ? right : a.left - b.width - 12,
+    beside = left >= edge,
+    under = a.bottom + 8 + b.height + edge <= innerHeight ? a.bottom + 8 : a.top - b.height - 8;
+  box.style.left = (beside ? left : Math.max(edge, Math.min(a.left, wide - b.width - edge))) + "px";
+  box.style.top = (beside ? Math.max(edge, Math.min(a.top + a.height / 2 - b.height / 2, innerHeight - b.height - edge)) : Math.max(edge, under)) + "px";
+}
+function hidePeek() {
+  clearTimeout(peekWait);
+  if (!peekFor) return;
+  peekFor = null;
+  $("peek").hidePopover();
+}
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse") return;
+  const at = e.target.closest?.("[data-peek]");
+  clearTimeout(peekWait);
+  // A short wait keeps cards from flashing as the pointer crosses a table.
+  if (at) peekWait = setTimeout(showPeek, peekFor ? 40 : 120, at);
+  else if (peekFor && !e.target.closest?.("#peek")) peekWait = setTimeout(hidePeek, 120);
+});
+document.documentElement.addEventListener("pointerleave", hidePeek);
+document.addEventListener("focusin", (e) => (e.target.matches(".cardname:focus-visible") ? showPeek(e.target) : hidePeek()));
+document.addEventListener("click", (e) => {
+  const at = e.target.closest?.(".cardname");
+  if (at) showPeek(at);
+  else hidePeek();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && peekFor) {
+    e.preventDefault();
+    return hidePeek();
+  }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step || !e.target.matches?.(".cardname")) return;
+  const all = [...e.target.closest(LISTS).querySelectorAll(".cardname")],
+    next = all[all.indexOf(e.target) + step];
+  e.preventDefault();
+  if (!next) return;
+  e.target.tabIndex = -1;
+  next.tabIndex = 0;
+  next.focus();
+});
+document.addEventListener("scroll", (e) => e.target !== $("peek") && hidePeek(), true);
 
 /* Tables ---------------------------------------------------------------- */
 
@@ -481,7 +572,11 @@ function table({ id, label, cols, rows, sort, foot, cls = "", max = Infinity }) 
         `<th scope="col" class="${c.cls || ""}"${
           s && i === s.col ? ` aria-sort="${s.asc ? "ascending" : "descending"}"` : ""
         }>${
-          c.sort
+          c.go
+            ? `${c.go}<button class="sort-only" id="sort-${id}-${i}" data-act="sort" data-table="${id}" data-col="${i}" data-asc="${
+                s && i === s.col ? !s.asc : !!c.asc
+              }" aria-label="Sort by ${c.label}"></button>`
+            : c.sort
             ? `<button id="sort-${id}-${i}" data-act="sort" data-table="${id}" data-col="${i}" data-asc="${
                 s && i === s.col ? !s.asc : !!c.asc
               }">${c.label}</button>`
@@ -500,12 +595,17 @@ function matchTable(id, rows, max) {
       asc: true,
       sort: (x) => x.arch,
       html: (x) =>
-        `<button class="open" id="${id}-${x.id}" data-act="open" data-i="${x.i}">${E(x.arch)}<span class="sr">, ${result(x)}, review match</span></button>`,
+        // Already on this matchup, the name has nowhere else to go.
+        pick.opp === x.arch && tab in DECK ? E(x.arch) : foeLink(x.arch, tab in DECK ? "" : x.deck),
     },
-    { label: "Games", html: (x) => strip(x.games) },
+    {
+      label: "Games",
+      html: (x) =>
+        `<button class="open" id="${id}-${x.id}" data-act="open" data-i="${x.i}" aria-label="Review match against ${E(x.arch)}, ${result(x)}">${strip(x.games)}</button>`,
+    },
     { label: "Result", sort: (x) => +x.win, html: (x) => `<span class="${x.win ? "good" : "bad"}">${result(x)}</span>` },
     ...(tab === "all"
-      ? [{ label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: (x) => E(x.deck) + (x.kind === x.list ? "" : `<span class="quiet">, ${E(x.kind)}</span>`) }]
+      ? [{ label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.list, html: (x) => deckLink(x.list) + (x.kind === x.list ? "" : `, ${deckLink(x.kind, "archetype")}`) }]
       : []),
     ...(scope === "Personal"
       ? []
@@ -582,6 +682,8 @@ function render() {
         here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
   }
   reach();
+  rove($("view"));
+  if (peekFor && !peekFor.isConnected) hidePeek();
   if (tipFor && !tipFor.isConnected) hideTip();
   if (id && at !== document.body && !at.isConnected && $(id)) {
     $(id).focus({ preventScroll: true });
@@ -631,7 +733,7 @@ function filterBar({ decks, versions, opps }) {
     clear = filtered() ? '<button class="text" data-act="clear">Clear filters</button>' : "";
   return `<div class="filters">${
     tab === "matrix"
-      ? who + field("across", "Your", [["deck", "Decks"], ["archetype", "Archetypes"]], across)
+      ? who + field("across", "Your", [["archetype", "Archetypes"], ["deck", "Decks"]], across)
       : tab === "decks" || tab === "archetypes"
       ? who + field("order", "Sort by", Object.entries(ORDERS).map(([k, o]) => [k, o.label]), order)
       : tab === "all"
@@ -715,7 +817,7 @@ function rows(list, kind = by) {
       return `<li>
         <span class="cover">${cover ? `<img src="${art(cover)}" alt="" />` : ""}</span>
         <div class="who"><h2><button class="open" id="deck-${i}" data-act="deck" data-by="${kind}" data-deck="${E(name)}">${E(name)}</button></h2>
-          <p>${pips(x)}${kind === "archetype" ? made(a, name) : x.kind === name ? "" : `<span>${E(x.kind)}</span>`}<span>Played ${ago(x.date)}</span></p></div>
+          <p>${pips(x)}${kind === "archetype" ? made(a, name) : x.kind === name ? "" : `<span>${deckLink(x.kind, "archetype")}</span>`}<span>Played ${ago(x.date)}</span></p></div>
         ${form(a, 20)}
         <div class="trend">${shift(game1(gs), postboard(gs))}<span class="ends"><span>${pct(game1(gs))}</span><span>${pct(postboard(gs))}</span></span></div>
         <p class="verdict"><b class="${verdict(a)}">${pct(a)}</b><span>${rec(a)}</span></p></li>`;
@@ -727,7 +829,7 @@ const made = (a, name) => {
   const lists = distinct(a.map((x) => x.list));
   return lists[0] === name && lists.length === 1
     ? ""
-    : `<span>${lists.length > 1 ? lists.length + " decks" : E(lists[0])}</span>`;
+    : `<span>${lists.length > 1 ? lists.length + " decks" : deckLink(lists[0])}</span>`;
 };
 // Wins stand above the line and losses hang below it, oldest first.
 const form = (a, n) => {
@@ -807,7 +909,7 @@ function byKind(d) {
 }
 const sheet = (title, rows) =>
   `<section><h3>${title} <span class="quiet">${rows.reduce((n, [, v]) => n + v, 0)}</span></h3><ul>${rows
-    .map(([c, n]) => `<li><b>${n}</b><span>${E(c)}</span>${cost(c)}</li>`)
+    .map(([c, n]) => `<li><b>${n}</b><span>${cardName(c)}</span>${cost(c)}</li>`)
     .join("")}</ul></section>`;
 
 // Cards gained and lost since the version before.
@@ -952,7 +1054,7 @@ function overview() {
       label: "Most played matchups",
       rows: groups(pool.filter((x) => !UNREAD.includes(x.arch)), (x) => x.arch).slice(0, 5),
       cols: [
-        { label: "Opponent", html: ([k]) => E(k) },
+        { label: "Opponent", html: ([k]) => foeLink(k) },
         { ...matchCount, sort: undefined },
         { ...rateCol("Match wins", ([, a]) => a), sort: undefined },
         shiftCol(of),
@@ -1013,7 +1115,7 @@ function matrix() {
     foot: [EVERY, pool],
     sort: { col: 1, asc: false },
     cols: [
-      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => E(k) },
+      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => (k === EVERY ? k : anyLink(k)) },
       matchCount,
       ...(decks.length > 1
         ? [
@@ -1031,6 +1133,7 @@ function matrix() {
         : []),
       ...decks.map(([deck], i) => ({
         label: E(deck),
+        go: deckLink(deck, across),
         cls: "heat deckcol" + (i || decks.length === 1 ? "" : " split"),
         sort: (r) => rate(of(seat(r, deck))),
         tone: (r) => of(seat(r, deck)),
@@ -1045,7 +1148,7 @@ function matrix() {
       })),
     ],
   })}</div>
-  <p class="note">Pick a cell to see that matchup. ${TINT}</p>`;
+  <p class="note">Your ${across === "deck" ? "decks" : "archetypes"} run across and your opponents' run down. Pick a cell to see that matchup. ${TINT}</p>`;
 }
 const TINT =
   "Green is above even and red is below. The color gets stronger with more games, so a 1–0 stays pale.";
@@ -1098,11 +1201,11 @@ function matchups() {
 }
 
 const entries = (d) => Object.entries(d).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
-  inline = (d) => entries(d).map(([k, v]) => `${v} ${E(k)}`).join(", ") || "Nothing",
+  inline = (d) => entries(d).map(([k, v]) => `${v} ${cardName(k)}`).join(", ") || "Nothing",
   swapList = (title, d) =>
     `<div><h3>${title}</h3><ul>${
       entries(d)
-        .map(([k, v]) => `<li><b>${v}</b><span>${E(k)}</span></li>`)
+        .map(([k, v]) => `<li><b>${v}</b><span>${cardName(k)}</span></li>`)
         .join("") || '<li class="quiet">Nothing</li>'
     }</ul></div>`,
   swap = (g) =>
@@ -1123,10 +1226,212 @@ function rankPlans(list) {
     top = best || plans[0];
   return { best, top, rest: plans.filter((p) => p !== top) };
 }
-const planHtml = (top, best) => `<section class="plan"><div class="head">${titled(best ? "Suggested sideboard plan" : "Best sideboard plan so far", "plan")}
+const planHtml = (top, best) => `<section class="plan"><div class="head">${titled("Your best sideboard plan", "plan")}
     <span>${rateHtml(top.b)} in ${plural(top.n, "match", "matches")}</span></div>
-    ${best ? "" : `<p class="quiet">A suggestion needs three matches with the same plan.</p>`}
+    ${best ? "" : `<p class="quiet">Tried in fewer than three matches, so it may not hold up.</p>`}
     ${swap(top.g)}</section>`;
+
+/* A plan suggested by the data. It starts from the usual plan against this opponent and
+   changes it only on strong evidence from this matchup. Weaker evidence from every
+   matchup is offered as an idea to test, never applied. */
+const TRADES = 3;
+const chance = (z) => {
+  // The normal curve's area up to z (Abramowitz and Stegun 26.2.17).
+  const t = 1 / (1 + 0.2316419 * Math.abs(z)),
+    tail =
+      (Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI)) *
+      t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - tail : tail;
+};
+function suggest(foe, post) {
+  const { main, side } = newest(pool),
+    inMatch = post.filter((g) => g.x.arch === foe),
+    fits = (part, of) => Object.entries(part).every(([c, n]) => (of[c] || 0) >= n),
+    apart = (a, b) =>
+      ["boardin", "boardout"].reduce(
+        (n, k) => distinct([...Object.keys(a[k]), ...Object.keys(b[k])]).reduce((m, c) => m + Math.abs((a[k][c] || 0) - (b[k][c] || 0)), n),
+        0,
+      );
+  // The usual plan is the one closest to all the others. Ties go to the latest.
+  let usual = null,
+    least = Infinity;
+  for (const g of inMatch) {
+    if (!fits(g.boardin, side) || !fits(g.boardout, main)) continue;
+    const far = inMatch.reduce((n, h) => n + apart(g, h), 0);
+    if (far < least) [usual, least] = [g, far];
+  }
+  if (!usual) return null;
+
+  // What drawing a card by turn 5 changes. Every matchup sets a starting point worth 25
+  // games, and this matchup's own games move it from there.
+  const K = 25,
+    r = rate(post),
+    seen = post
+      .filter((g) => earlyOf(g)?.turns[0] >= 5 && g.kept.length)
+      .map((g) => ({
+        g,
+        here: g.x.arch === foe,
+        had: new Set([...g.kept, ...earlyOf(g).drew.filter(([k]) => k <= 5).map((d) => d[1])]),
+        has: (c) => (g.x.main[c] || 0) - (g.boardout[c] || 0) + (g.boardin[c] || 0) > 0,
+      })),
+    lean = (a, m) => {
+      const x = wins(a) + K * m,
+        y = a.length - wins(a) + K * (1 - m),
+        p = x / (x + y);
+      return [p, (p * (1 - p)) / (x + y + 1)];
+    },
+    inside = (v) => Math.min(0.95, Math.max(0.05, v)),
+    centre = lean(inMatch, r)[0],
+    memo = new Map(),
+    effect = (c) => {
+      if (memo.has(c)) return memo.get(c);
+      const pick4 = (here, had) => seen.filter((s) => s.here === here && s.has(c) && s.had.has(c) === had).map((s) => s.g),
+        [od, on, md, mn] = [pick4(false, true), pick4(false, false), pick4(true, true), pick4(true, false)],
+        [p1, v1] = lean(od, r),
+        [p2, v2] = lean(on, r),
+        d = p1 - p2,
+        [q1, u1] = lean(md, inside(centre + d / 2)),
+        [q2, u2] = lean(mn, inside(centre - d / 2)),
+        f1 = K / (K + md.length),
+        f2 = K / (K + mn.length),
+        e = {
+          by: q1 - q2,
+          // Doubt about the starting point carries through.
+          var: u1 + u2 + ((v1 + v2) / 4) * (f1 * f1 + f2 * f2 + 2 * f1 * f2),
+          drew: [...od, ...md],
+          not: [...on, ...mn],
+          level:
+            Math.min(md.length, mn.length) >= NEED ? "matchup" : Math.min(od.length + md.length, on.length + mn.length) >= NEED ? "all" : "early",
+        };
+      e.helps = chance(e.by / Math.sqrt(e.var));
+      memo.set(c, e);
+      return e;
+    },
+    movable = (c) => info[c] && !isLand(c),
+    trades = (bar, ok) => {
+      const deck = new Map(Object.entries(main)),
+        bench = new Map(Object.entries(side)),
+        move = (from, to, c, n = 1) => {
+          from.set(c, from.get(c) - n);
+          to.set(c, (to.get(c) || 0) + n);
+        },
+        made = [];
+      for (const [c, n] of Object.entries(usual.boardin)) move(bench, deck, c, n);
+      for (const [c, n] of Object.entries(usual.boardout)) move(deck, bench, c, n);
+      while (made.length < TRADES) {
+        let best = null;
+        for (const [i, a] of bench)
+          for (const [o, b] of deck) {
+            if (!a || !b || i === o || !movable(i) || !movable(o) || !ok(effect(i)) || !ok(effect(o))) continue;
+            if (made.some((t) => o === t.i || i === t.o)) continue;
+            const x = effect(i),
+              y = effect(o),
+              sure = chance((x.by - y.by) / Math.sqrt(x.var + y.var));
+            if (sure >= bar && (!best || sure > best.sure)) best = { i, o, sure };
+          }
+        if (!best) break;
+        made.push(best);
+        move(bench, deck, best.i);
+        move(deck, bench, best.o);
+      }
+      return { made, deck };
+    },
+    { made, deck } = trades(0.9, (e) => e.level === "matchup"),
+    boardin = {},
+    boardout = {};
+  for (const c of distinct([...deck.keys(), ...Object.keys(main)])) {
+    const n = (deck.get(c) || 0) - (main[c] || 0);
+    if (n > 0) boardin[c] = n;
+    if (n < 0) boardout[c] = -n;
+  }
+  const total = (part, f) => Object.entries(part).reduce((m, [c, n]) => m + f(n, effect(c)), 0),
+    doubt = total(boardin, (n, e) => n * n * e.var) + total(boardout, (n, e) => n * n * e.var),
+    // Undoing something you did every time isn't an idea, it's an argument.
+    settled = (t) => inMatch.length >= 2 && (inMatch.every((g) => g.boardout[t.i]) || inMatch.every((g) => g.boardin[t.o]));
+  return {
+    g: { boardin, boardout },
+    made,
+    ideas: trades(0.8, (e) => e.level !== "early").made.filter((t) => !settled(t) && !made.some((m) => m.i === t.i && m.o === t.o)),
+    sure: doubt ? chance((total(boardin, (n, e) => n * e.by) - total(boardout, (n, e) => n * e.by)) / Math.sqrt(doubt)) : null,
+    effect,
+  };
+}
+const surePct = (p) => Math.min(99, Math.max(1, Math.round(100 * p))) + "%",
+  trade = (t) => `1 more ${cardName(t.i)}, 1 fewer ${cardName(t.o)}`;
+
+/* Plans side by side: a column each, a row per card, so what differs stands out. */
+const PLANS = 5;
+function planGrid(top, rest, foe) {
+  loadEarly();
+  const all = [top, ...rest],
+    shown = by3.plans === "all" ? all : all.slice(0, PLANS),
+    // Learned from every matchup, even when the page shows one.
+    wide = postboard(games(build)).filter((g) => seat === "Either" || g.play === (seat === "Play")),
+    data = early && suggest(foe, wide),
+    lead = data || top,
+    used = (key) => {
+      const n = new Map(Object.entries(lead.g[key]).map(([c, k]) => [c, k * 0.01]));
+      for (const p of all) for (const [c, k] of Object.entries(p.g[key])) n.set(c, (n.get(c) || 0) + k * p.b.length);
+      return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
+    },
+    count = (n) => n || '<span aria-hidden="true">–</span><span class="sr">None</span>',
+    cell = (p, key, c) => {
+      const n = p.g[key][c] || 0;
+      return `<td class="${p === lead ? "best" : n === (lead.g[key][c] || 0) ? "" : "differs"}">${count(n)}</td>`;
+    },
+    // For cards coming in, sure is good. For cards going out, it's the other way round.
+    helps = (key, c) => {
+      if (!data.g[key][c]) return '<td class="best helps"></td>';
+      if (isLand(c)) return '<td class="best helps"><span>Land</span></td>';
+      const e = data.effect(c),
+        fit = key === "boardin" ? e.helps : 1 - e.helps,
+        tone = e.level === "early" ? "thin" : fit >= 0.8 ? "good" : fit <= 0.2 ? "bad" : "";
+      return `<td class="best helps"><b class="${tone}">${surePct(e.helps)}</b><span>${e.level === "early" ? "Too early" : `${rec(e.drew)}, ${rec(e.not)}`}</span></td>`;
+    },
+    wideSpan = shown.length + 1 + (data ? 2 : 0),
+    part = (title, key) => {
+      const list = used(key).filter((c) => lead.g[key][c] || shown.some((p) => p.g[key][c]));
+      return `<tbody><tr class="part"><th scope="rowgroup" colspan="${wideSpan}">${title}</th></tr>${
+        list
+          .map((c) => `<tr><th scope="row">${cardName(c)}</th>${data ? cell(data, key, c) + helps(key, c) : ""}${shown.map((p) => cell(p, key, c)).join("")}</tr>`)
+          .join("") || `<tr><th scope="row" class="quiet">Nothing</th><td colspan="${wideSpan - 1}"></td></tr>`
+      }</tbody>`;
+    };
+  return `${
+    !early
+      ? earlyWait()
+      : data
+        ? `<section class="plan suggested"><div>${titled("Suggested plan", "suggested")}
+            <p>${
+              data.made.length
+                ? `Your usual plan with ${data.made.length > 1 ? "changes" : "one change"} your games support: ${data.made.map((t) => `${trade(t)} (${surePct(t.sure)} sure)`).join("; ")}.`
+                : "This is your usual plan. Your games don't support a change to it yet."
+            }</p>${
+              data.ideas.length
+                ? `<p class="quiet">${data.ideas.length > 1 ? "Ideas" : "Idea"} to test, from all your matchups: ${data.ideas.map((t) => `${trade(t)} (${surePct(t.sure)} sure)`).join("; ")}.</p>`
+                : ""
+            }</div>${
+              data.sure === null
+                ? ""
+                : `<p class="sure"><b>${surePct(data.sure)} sure</b><span>the cards coming in help more than the cards going out</span></p>`
+            }</section>`
+        : `<section class="plan suggested"><div>${titled("Suggested plan", "suggested")}<p>No suggestion yet, because none of these plans fits your current deck list.</p></div></section>`
+  }
+  <section class="block">${titled("Compare plans", "plan")}
+    ${wideSpan > 2 ? `<p class="quiet">Copies swapped in each plan. Shaded numbers differ from ${data ? "the suggested plan" : "your best plan"}.</p>` : ""}
+    <div class="scroll plans"><table aria-label="Sideboard plans compared card by card">
+      <thead><tr><th scope="col">Card</th>${
+        data ? `<th scope="col" class="best"><b>Suggested</b></th><th scope="col" class="best helps"><b>Sure it helps</b>${tip("helps", "Sure it helps")}<span>Drew it, didn't</span></th>` : ""
+      }${shown
+        .map(
+          (p, i) =>
+            `<th scope="col" class="${p === lead ? "best" : ""}"><span>${i ? "Plan " + (i + 1) : "Best so far"}</span><b class="${verdict(p.b)}">${rec(p.b)}</b><span>${plural(p.n, "match", "matches")}</span></th>`,
+        )
+        .join("")}</tr></thead>
+      ${part("Bring in", "boardin")}${part("Take out", "boardout")}
+    </table></div>
+    ${all.length > PLANS ? `<p class="note"><button id="e-plans" class="text" data-act="early" data-key="plans" data-v="${by3.plans === "all" ? "" : "all"}">${by3.plans === "all" ? "Show fewer plans" : `Show all ${all.length} plans`}</button></p>` : ""}</section>`;
+}
 
 // Chance that the first group's true win rate beats the second's. Each starts at the
 // overall rate as if from 25 games, and both curves are summed over a fine grid.
@@ -1272,7 +1577,7 @@ function impact(post, first, foe) {
             // Rows that say something come first, the surest at the top.
             sort: { col: 1, asc: false },
             cols: [
-              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => cardName(r.c) },
               {
                 label: "What it suggests",
                 sort: (r) => (r.says ? ((r.post?.way ? 1 : 0) + ((r.post?.way ? r.post : r.one)?.sure || 0)) : null),
@@ -1329,7 +1634,7 @@ function sideboard() {
     { x } = list[0],
     before = pool.filter((m) => m.arch === x.arch),
     first = game1(games(before)),
-    { top, best, rest } = rankPlans(list);
+    { top, rest } = rankPlans(list);
   return `<div class="guide">
     <ul class="index" aria-label="Matchups">${known
       .map(
@@ -1338,35 +1643,17 @@ function sideboard() {
       )
       .join("")}</ul>
     <div>
-      <div class="head"><h2>${E(x.arch)}</h2>${seats}</div>
-      ${table({
-        id: "guide-shift",
-        label: "Game 1 and postboard results",
-        rows: [0],
-        cols: [
-          { ...rateCol(KEY1, () => first), sort: undefined },
-          { ...shiftCol(), html: () => shift(first, list) },
-          { ...rateCol(KEY2, () => list), sort: undefined },
-        ],
-      })}
-      ${planHtml(top, best)}
-      ${
-        rest.length
-          ? `<div class="block"><h2>Other plans you've tried</h2>${table({
-              id: "plans",
-              label: "Other plans",
-              rows: rest,
-              cols: [
-                { label: "Bring in", cls: "swaps", html: (p) => inline(p.g.boardin) },
-                { label: "Take out", cls: "swaps", html: (p) => inline(p.g.boardout) },
-                { ...rateCol("Wins", (p) => p.b), sort: undefined },
-                { label: "Matches", cls: "num", html: (p) => p.n },
-              ],
-            })}</div>`
-          : ""
-      }
-      <details class="note"><summary>How plans are ranked</summary>
-        <p>A plan is the exact set of cards swapped since game 1, counted across every version of the deck. Plans rank by (wins + 2) ÷ (games + 4), so a short lucky run doesn't jump ahead. These are your results, not proof that a plan caused them.</p></details>
+      <div class="head"><h2>${pick.opp === x.arch ? E(x.arch) : foeLink(x.arch)}</h2>${seats}</div>
+      <div class="phase-pair">
+        ${[[KEY1, "Game 1", first], [KEY2, "Postboard", list]]
+          .map(
+            ([label, key, a]) =>
+              `<div><span>${label}${tip(key, key, "guide-" + key)}</span><b class="${verdict(a)}">${pct(a)}</b><span>${a.length ? rec(a) : "No games"}</span></div>`,
+          )
+          .join("")}
+        <p>${headline(first, list)}</p>
+      </div>
+      ${planGrid(top, rest, x.arch)}
       ${left}
     </div></div>
   ${cards(x.arch)}`;
@@ -1494,7 +1781,7 @@ function theirPlays(foe) {
             rows,
             max: 12,
             cols: [
-              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => cardName(r.c) },
               ...TURNS.map((t, i) => ({
                 label: `Turn ${t}`,
                 help: "theirs.turn",
@@ -1576,7 +1863,7 @@ function leftInHand(kept) {
             rows,
             sort: { col: 1, asc: false },
             cols: [
-              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => cardName(r.c) },
               { label: "Drawn", cls: "num", sort: (r) => both(r)[1], html: (r) => both(r)[1] },
               col("Left in hand", both),
               col("In wins", (r) => r.n[0], "num split"),
@@ -1632,9 +1919,9 @@ function firstPlays(played, base) {
     rows = groups(from, kind).sort((a, b) => careful(b[1], base) - careful(a[1], base)).flatMap(([k, a]) => [
       { k, a, more: k !== "No spell" },
       ...(by3.open === k
-        ? groups(a, (g) => cast(g).sort().join(" and "))
+        ? groups(a, (g) => JSON.stringify(cast(g).sort()))
             .sort((p, q) => q[1].length - p[1].length)
-            .map(([c, b]) => ({ k: c, a: b, sub: true }))
+            .map(([c, b]) => ({ k: JSON.parse(c), a: b, sub: true }))
         : []),
     ]);
   return `<section class="block"><div class="head">${titled(`What you cast on turn ${t}`, "first")}<div class="actions">${seg("Turn", "turn", [
@@ -1656,7 +1943,7 @@ function firstPlays(played, base) {
               label: `Turn ${t}`,
               html: (r) =>
                 r.sub
-                  ? `<span class="sub">${E(r.k)}</span>`
+                  ? `<span class="sub">${r.k.map(cardName).join(" and ")}</span>`
                   : r.more
                     ? `<button class="text" id="line-${E(r.k)}" data-act="early" data-key="open" data-v="${E(by3.open === r.k ? "" : r.k)}" aria-expanded="${by3.open === r.k}">${E(r.k)}</button>`
                     : E(r.k),
@@ -1688,7 +1975,7 @@ function seenBy(played) {
   }
   const where = (c) => (newest(pool).side[c] ? "Side" : "Cut"),
     found = [...rows.values()].filter((r) => r.c.toLocaleLowerCase().includes(q)),
-    chance = (label, seen, k) => ({
+    drawOdds = (label, seen, k) => ({
       label,
       cls: "num",
       sort: (r) => (r.n ? odds(r.n, deck, seen, k) : null),
@@ -1714,11 +2001,11 @@ function seenBy(played) {
             rows: found,
             sort: { col: 1, asc: false },
             cols: [
-              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+              { label: "Card", asc: true, sort: (r) => r.c, html: (r) => cardName(r.c) },
               { label: "In deck", cls: "num", sort: (r) => r.n, html: (r) => r.n || `<span class="quiet">${where(r.c)}</span>` },
-              chance("1+ on the play", 6 + t, 1),
-              chance("1+ on the draw", 7 + t, 1),
-              chance("2+ on the play", 6 + t, 2),
+              drawOdds("1+ on the play", 6 + t, 1),
+              drawOdds("1+ on the draw", 7 + t, 1),
+              drawOdds("2+ on the play", 6 + t, 2),
               result("Won with none", 0),
               result("With 1", 1),
               result("With 2+", 2),
@@ -1797,7 +2084,7 @@ function hands() {
           rows,
           sort: { col: 1, asc: false },
           cols: [
-            { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+            { label: "Card", asc: true, sort: (r) => r.c, html: (r) => cardName(r.c) },
             { label: "Kept", cls: "num", sort: (r) => r.n, html: (r) => r.n },
             col("Wins with", (r) => [r.n, r.w]),
             col("Wins without", (r) => [total[0] - r.n, total[1] - r.w]),
@@ -2090,8 +2377,8 @@ async function openMatch(i) {
   const read = x.read,
     changes = current.changes || [];
   $("detail").innerHTML = `<header>
-      <div><h2 id="dlgTitle">${result(x)}${UNREAD.includes(x.arch) ? ", opponent's deck " + E(x.arch.toLowerCase()) : " against " + E(x.arch)}</h2>
-        <span class="quiet">${E(x.list)}${x.kind === x.list ? "" : ", " + E(x.kind)}, ${when(x.date, true)}</span></div>
+      <div><h2 id="dlgTitle">${result(x)}${UNREAD.includes(x.arch) ? ", opponent's deck " + E(x.arch.toLowerCase()) : " against " + foeLink(x.arch, x.deck)}</h2>
+        <span class="quiet">${deckLink(x.list)}${x.kind === x.list ? "" : ", " + deckLink(x.kind, "archetype")}, ${when(x.date, true)}</span></div>
       <button class="icon" data-act="close" aria-label="Close review" title="Close">${icon("close")}</button></header>
     <div class="body">
       ${
@@ -2144,7 +2431,7 @@ async function openMatch(i) {
 const deckLines = (d) =>
   `<ul class="decklist">${
     entries(d)
-      .map(([k, v]) => `<li><b>${v}</b>${E(k)}</li>`)
+      .map(([k, v]) => `<li><b>${v}</b><span>${cardName(k)}</span></li>`)
       .join("") || "<li>None</li>"
   }</ul>`;
 
@@ -2208,8 +2495,8 @@ function eventText([action, card, owner], n = 1) {
   if (hidden)
     return action === "Draw" ? `Opponent drew ${n > 1 ? n + " cards" : "a card"}` : "";
   return owner && DID[action]
-    ? `${owner === 1 ? "You" : "Opponent"} ${DID[action]} <b>${E(card)}</b>${many}`
-    : `<b>${E(card)}</b>${many} ${E(
+    ? `${owner === 1 ? "You" : "Opponent"} ${DID[action]} <b data-peek="${E(card)}">${E(card)}</b>${many}`
+    : `<b data-peek="${E(card)}">${E(card)}</b>${many} ${E(
         BEFELL[action] || action.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase(),
       )}`;
 }
@@ -2463,8 +2750,9 @@ for (const [on, off] of [
   });
   $("dlg").addEventListener(off, (e) => e.target.closest?.("[data-card]") && zoom());
 }
+new MutationObserver(() => rove($("dlg"))).observe($("dlg"), { childList: true, subtree: true });
 // A picture that can't load leaves the card's name showing.
-document.addEventListener("error", (e) => e.target.matches?.(".face img") && e.target.remove(), true);
+document.addEventListener("error", (e) => e.target.matches?.(".face img, .peek img") && e.target.remove(), true);
 
 /* Actions --------------------------------------------------------------- */
 
@@ -2524,8 +2812,7 @@ const actions = {
   },
   deck(el) {
     openDeck(el.dataset.deck, el.dataset.by);
-    if (tab === "overview") route();
-    else location.hash = "overview";
+    go("overview");
   },
   async archetype(el) {
     const x = state.rows[+el.dataset.i],
@@ -2560,7 +2847,7 @@ const actions = {
   },
   against(el) {
     pick.opp = el.dataset.opp;
-    location.hash = "overview";
+    go("overview");
   },
   measure(el) {
     measure = el.dataset.measure;
@@ -2570,7 +2857,7 @@ const actions = {
     const { deck, opp } = el.dataset;
     openDeck(deck);
     if (opp !== EVERY) pick.opp = opp;
-    location.hash = opp === EVERY ? "matchups" : "overview";
+    go(opp === EVERY ? "matchups" : "overview");
   },
   digAll(el) {
     arrive = { opp: el.dataset.opp };
@@ -2761,7 +3048,13 @@ $("dlg").onclose = () => {
 
 // Remember the open deck across a reload.
 const DECK_KEY = "postboard-deck";
+// Opens a page, even the one already showing.
+function go(page) {
+  if (location.hash === "#" + page) route();
+  else location.hash = page;
+}
 function openDeck(name, kind = by) {
+  if ($("dlg").open) $("dlg").close();
   group(kind);
   pick = { ...pick, deck: name, version: ALL.version, opp: ALL.opp };
   try {

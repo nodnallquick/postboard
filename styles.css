@@ -696,6 +696,42 @@ thead th:has(> .axis) {
   line-height: 1.45;
 }
 
+/* A card's name, and the card it shows. The name stays in the frame until the picture
+   arrives. */
+.cardname {
+  border-radius: var(--r);
+  cursor: default;
+}
+.cardname:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 3px;
+}
+.peek {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(17rem, 60vw);
+  aspect-ratio: 63 / 88;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4.75% / 3.5%;
+  background: var(--raised);
+  color: var(--ink-2);
+  box-shadow: var(--float);
+}
+.peek span {
+  position: absolute;
+  inset: var(--s4);
+}
+.peek img {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 /* A win rate with the record behind it. Thin samples step back. */
 .rate b {
   display: inline-block;
@@ -722,6 +758,43 @@ thead th:has(> .axis) {
 }
 .open:hover {
   background: none;
+}
+/* Links inside a row that opens something else sit above it. */
+.rows .text,
+.decks .who p .text {
+  position: relative;
+  z-index: 1;
+}
+thead .text {
+  text-decoration: underline;
+}
+/* Many links stack up in a table, so their lines stay quiet until pointed at. */
+td .text,
+th .text,
+.decks .text {
+  text-decoration-color: var(--edge);
+}
+td .text:hover,
+th .text:hover,
+.decks .text:hover {
+  text-decoration-color: currentColor;
+}
+thead .text::after {
+  content: none;
+}
+thead button.sort-only {
+  width: 1.5rem;
+  height: 1.5rem;
+  vertical-align: middle;
+}
+thead button.sort-only::after {
+  left: calc(50% - 4px);
+  visibility: visible;
+  opacity: var(--off);
+}
+thead button.sort-only:hover::after,
+thead [aria-sort] button.sort-only::after {
+  opacity: 1;
 }
 .rows tbody tr {
   position: relative;
@@ -1296,6 +1369,148 @@ tr:hover .shift .mark {
   padding: var(--s4) var(--s6) var(--s6);
   background: var(--raised);
   border-radius: var(--r-panel);
+}
+/* Before and after, then the sentence that sums them up. */
+.phase-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s3) var(--s8);
+  margin-top: var(--s2);
+}
+.phase-pair div {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+.phase-pair div > :first-child {
+  grid-column: 1 / -1;
+}
+.phase-pair span {
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.phase-pair b {
+  font-size: 1.75rem;
+  font-stretch: var(--wide);
+  line-height: 1.1;
+}
+.phase-pair p {
+  flex: 1 1 14rem;
+  max-width: 24rem;
+}
+
+/* One column per plan. The best is lifted; a shaded cell differs from it. */
+.suggested {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4) var(--s8);
+  padding-block: var(--s4);
+}
+.suggested > div {
+  flex: 1 1 24rem;
+}
+.suggested p + p {
+  margin-top: var(--s1);
+}
+.sure {
+  flex: 0 1 15rem;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.sure b {
+  display: block;
+  color: var(--ink);
+  font-size: var(--t-title);
+  font-stretch: var(--wide);
+}
+.plans .helps {
+  min-width: 8rem;
+  font-weight: 400;
+}
+.plans td.helps b {
+  display: inline-block;
+  min-width: 4ch;
+}
+.plans td.helps b.thin {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.plans td.helps span {
+  padding-left: var(--s2);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.plans thead .helps b {
+  display: inline;
+}
+.plans thead .helps > span {
+  font-weight: 400;
+}
+.plans thead .helps b,
+.plans thead .best > b:only-child {
+  font-size: var(--t-small);
+}
+.plans {
+  margin-top: var(--s3);
+}
+.plans table {
+  width: auto;
+}
+.plans th,
+.plans td {
+  height: 2.125rem;
+}
+.plans tbody th {
+  min-width: 13rem;
+}
+.plans thead th:not(:first-child),
+.plans td {
+  min-width: 6.25rem;
+  padding-inline: var(--s3);
+  text-align: center;
+}
+.plans thead th {
+  height: auto;
+  padding-block: var(--s2);
+  vertical-align: bottom;
+}
+.plans thead span,
+.plans thead b {
+  display: block;
+}
+.plans thead b {
+  color: var(--ink);
+  font-size: var(--t-lead);
+  line-height: 1.4;
+}
+.plans thead b.good {
+  color: var(--good);
+}
+.plans thead b.bad {
+  color: var(--bad);
+}
+.plans td {
+  color: var(--ink-2);
+}
+.plans .best {
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+}
+.plans .differs {
+  background: var(--hover);
+  color: var(--ink);
+}
+.plans .part th {
+  height: 2.5rem;
+  padding-top: var(--s4);
+  border-color: var(--edge);
+  color: var(--ink);
+  font-weight: 600;
 }
 .swap {
   display: grid;
