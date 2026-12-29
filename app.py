@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone, date
 from pathlib import Path
 import sqlite3, json, uuid
+import cards
 import mtgdecks
 import updates
 import startup
@@ -41,6 +42,7 @@ with conn() as db:
  CREATE UNIQUE INDEX IF NOT EXISTS own ON views(mid) WHERE local=1;
  CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
  CREATE TABLE IF NOT EXISTS snapshots(day TEXT PRIMARY KEY,body TEXT);
+ CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,name TEXT,body TEXT,at REAL);
  """)
 
 
@@ -261,6 +263,55 @@ def backfill(c):
     return count
 
 
+card_lock = threading.Lock()
+
+
+def card_details(names):
+    """Details for these cards, asking Scryfall only about new ones."""
+    require(type(names) == list and len(names) <= 1000)
+    names = sorted({label(n) for n in names if not str(n).startswith("#")})
+
+    def saved():
+        with conn() as c:
+            rows = c.execute("select name,body,at from cards").fetchall()
+        # A card Scryfall didn't know may be a new one, so ask again next week.
+        return {n: json.loads(b) for n, b, at in rows
+                if b != "null" or at > time.time() - 7 * 86400}
+
+    with card_lock:
+        known = saved()
+        missing = [n for n in names if n not in known]
+        if missing:
+            found = cards.lookup(missing)
+            with conn() as c:
+                c.executemany(
+                    "insert or replace into cards values(?,?,?,?)",
+                    [(cards.ident(n), n, json.dumps(x), time.time()) for n, x in found.items()],
+                )
+            known |= found
+    return {
+        n: {k: v for k, v in known[n].items() if k != "url"}
+        | dict(art=cards.ident(n) if known[n]["url"] else "")
+        for n in names if known[n]
+    }
+
+
+def card_art(ident):
+    """A card's picture, downloaded once and then kept in the data folder."""
+    with conn() as c:
+        row = c.execute("select body from cards where id=?", (ident,)).fetchone()
+    if not row or not json.loads(row[0]):
+        raise ValueError("Unknown card")
+    path = HOME / "Art" / (ident + ".jpg")
+    if not path.exists():
+        data = cards.picture(json.loads(row[0])["url"])
+        path.parent.mkdir(exist_ok=True)
+        part = path.with_suffix(f".{threading.get_ident()}.part")
+        part.write_bytes(data)
+        part.replace(path)
+    return path.read_bytes()
+
+
 refresh_lock = threading.Lock()
 refresh_message = ""
 next_check = 0
@@ -357,11 +408,11 @@ def watch():
                 # Arena can add or replace its card database while we are running.
                 # If the new one can't be read yet, stop here and retry next scan:
                 # saving with the old one would lose the new cards for good.
-                cards = latest_database(folder)
-                info = cards.stat()
-                newsig = (str(cards), info.st_size, info.st_mtime_ns)
+                source = latest_database(folder)
+                info = source.stat()
+                newsig = (str(source), info.st_size, info.st_mtime_ns)
                 if cardsig != newsig:
-                    names = database(cards)
+                    names = database(source)
                     cardsig = newsig
                 if filesig != sig:
                     status = "Reading Arena logs…"
@@ -425,6 +476,8 @@ def find_arena():
 
 
 def api(path, q):
+    if path == "cards":
+        return card_details(q["names"])
     if path == "stop":
         threading.Thread(target=server.shutdown, daemon=True).start()
         return "Tracker stopped"
@@ -524,10 +577,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def respond(self, b, mime="application/json", code=200):
+    def respond(self, b, mime="application/json", code=200, cache="no-store"):
         self.send_response(code)
         self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
@@ -540,6 +593,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.respond(
                 (ROOT / self.path[1:]).read_bytes(), ASSETS[self.path]
             )
+        if self.path.startswith("/art/"):
+            try:
+                picture = card_art(self.path[5:])
+            except Exception:  # Offline or unknown: the page shows the card without art.
+                return self.send_error(404)
+            return self.respond(picture, "image/jpeg", cache="max-age=604800")
         if self.path != "/":
             return self.send_error(404)
         self.respond(

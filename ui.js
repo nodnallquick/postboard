@@ -39,14 +39,20 @@ async function api(path, body = {}) {
 
 /* State ----------------------------------------------------------------- */
 
-const TABS = {
+const PAGES = {
+    decks: "Decks",
+    all: "All matches",
+    settings: "Settings & sharing",
+  },
+  // These only make sense for one deck, so they open inside it.
+  DECK = {
     overview: "Overview",
     matches: "Matches",
     matchups: "Matchups",
     sideboard: "Sideboard",
     hands: "Opening hands",
-    settings: "Settings & sharing",
   },
+  TABS = { ...PAGES, ...DECK },
   ALL = {
     author: "All contributors",
     deck: "All decks",
@@ -59,13 +65,15 @@ const TABS = {
 
 let state,
   shown = "", // What the current view was drawn from, to skip idle redraws.
-  tab = "overview",
+  tab = "decks",
   scope = "Personal",
   pick = { ...ALL },
   seat = "Either",
   plan = "", // The matchup open under Sideboard.
   search = "",
-  layout = "matrix", // How Matches is drawn: matrix or list.
+  order = "recent", // How Decks is sorted.
+  half = "main", // The part of the deck list on show.
+  info = {}, // Card details by name.
   limit = PAGE,
   sorts = {},
   pool = [],
@@ -119,8 +127,34 @@ function select() {
   return { decks, versions, opps };
 }
 
+// Filters the reader set, not counting the deck they opened.
 const filtered = () =>
-  scope !== "Personal" || Object.keys(ALL).some((k) => pick[k] !== ALL[k]);
+  (tab in DECK ? ["version", "opp"] : ["author", "deck", "version", "opp"]).some(
+    (k) => pick[k] !== ALL[k],
+  ) ||
+  (!(tab in DECK) && scope !== "Personal");
+
+// Colors, costs and art fill in once known. Without them the page still works.
+let asking = false;
+async function loadCards() {
+  const names = distinct(
+    groups(state.rows, (x) => x.deck).flatMap(([, a]) => {
+      const x = newest(a);
+      return [...Object.keys(x.main), ...Object.keys(x.side)];
+    }),
+  ).filter((n) => !(n in info));
+  if (!names.length || asking) return;
+  asking = true;
+  try {
+    const got = await api("cards", { names: names.slice(0, 1000) });
+    for (const n of names.slice(0, 1000)) info[n] = got[n] || null;
+    if (tab !== "settings" && !$("dlg").open) render();
+  } catch {
+    // Offline or refused: the next refresh asks again.
+  } finally {
+    asking = false;
+  }
+}
 
 async function load(auto = false) {
   let next;
@@ -137,6 +171,7 @@ async function load(auto = false) {
   // Leave forms and an open review alone while they are in use.
   const busy = auto && (tab === "settings" || $("dlg").open || $("player")),
     data = JSON.stringify([next.rows, next.config, next.meta]);
+  if (auto && state && data === shown) loadCards();
   if (busy || (auto && data === shown)) return;
   shown = data;
   state = next;
@@ -150,7 +185,9 @@ async function load(auto = false) {
     x.v = "V" + (vs.indexOf(k) + 1);
   }
   render();
+  loadCards();
 }
+const newest = (a) => a.reduce((x, y) => (y.date > x.date ? y : x));
 
 /* Records and marks ----------------------------------------------------- */
 
@@ -175,6 +212,17 @@ const rateHtml = (a) =>
     sort: (r) => rate(of(r)),
     html: (r) => rateHtml(of(r)),
   });
+
+const heatHtml = (a) =>
+  a.length
+    ? `<b>${pct(a)}</b><span>${rec(a)}</span>`
+    : '<span aria-hidden="true">–</span><span class="sr">No games</span>';
+// The tint uses the same careful estimate as sideboard plans: a few games stay near even.
+function heatStyle(a) {
+  if (!a.length) return "";
+  const lean = (wins(a) + 2) / (a.length + 4) - 0.5;
+  return ` style="--tint:var(--${lean < 0 ? "bad" : "good"}-cell);--much:${Math.min(100, Math.round(Math.abs(lean) * 400))}%"`;
+}
 
 function shift(g1, post) {
   const a = rate(g1),
@@ -248,7 +296,8 @@ function cards(list, live = []) {
 /* Tables ---------------------------------------------------------------- */
 
 // cols: {label, html(row), sort?(row), cls?, asc?}. The first is the row header.
-function table({ id, label, cols, rows, sort, cls = "", max = Infinity }) {
+// foot is one more row, always last.
+function table({ id, label, cols, rows, sort, foot, cls = "", max = Infinity }) {
   const s = sorts[id] || sort,
     c = s && cols[s.col];
   if (c?.sort) {
@@ -261,6 +310,14 @@ function table({ id, label, cols, rows, sort, cls = "", max = Infinity }) {
       return flip * (typeof x === "string" ? x.localeCompare(y) : x - y);
     });
   }
+  const line = (r) =>
+    `<tr>${cols
+      .map((c, i) =>
+        i
+          ? `<td class="${c.cls || ""}"${c.tone ? heatStyle(c.tone(r)) : ""}>${c.html(r)}</td>`
+          : `<th scope="row" class="${c.cls || ""}">${c.html(r)}</th>`,
+      )
+      .join("")}</tr>`;
   return `<div class="scroll ${cls}"><table aria-label="${E(label)}"><thead><tr>${cols
     .map(
       (c, i) =>
@@ -274,19 +331,9 @@ function table({ id, label, cols, rows, sort, cls = "", max = Infinity }) {
             : c.label
         }</th>`,
     )
-    .join("")}</tr></thead><tbody>${rows
-    .slice(0, max)
-    .map(
-      (r) =>
-        `<tr>${cols
-          .map((c, i) =>
-            i
-              ? `<td class="${c.cls || ""}">${c.html(r)}</td>`
-              : `<th scope="row" class="${c.cls || ""}">${c.html(r)}</th>`,
-          )
-          .join("")}</tr>`,
-    )
-    .join("")}</tbody></table></div>`;
+    .join("")}</tr></thead><tbody>${rows.slice(0, max).map(line).join("")}</tbody>${
+    foot ? `<tfoot>${line(foot)}</tfoot>` : ""
+  }</table></div>`;
 }
 
 function matchTable(id, rows, max) {
@@ -300,7 +347,9 @@ function matchTable(id, rows, max) {
     },
     { label: "Games", html: (x) => strip(x.games) },
     { label: "Result", sort: (x) => +x.win, html: result },
-    { label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: build },
+    tab === "all"
+      ? { label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: build }
+      : { label: "Build", asc: true, cls: "c-deck", sort: (x) => x.v, html: (x) => x.v },
     ...(scope === "Personal"
       ? []
       : [
@@ -323,52 +372,16 @@ function matchTable(id, rows, max) {
     id,
     label: "Matches",
     cls: "rows",
-    cols,
+    cols: id === "recent" ? cols.map((c) => ({ ...c, sort: undefined })) : cols,
     rows,
     max,
-    sort: { col: cols.length - 1, asc: false },
-  });
-}
-
-// Every match in its place: opponents down the side, your builds across the top.
-const CELL = 8; // The most matches drawn in one cell.
-function matchMatrix(id, list) {
-  const builds = groups(list, buildKey),
-    chip = (x) => {
-      const by = x.local ? "" : ", played by " + x.author,
-        text = `${result(x)}, ${when(x.date)}${by}`;
-      return `<button class="chip${x.win ? " won" : ""}" id="${id}-${x.id}" data-act="open" data-i="${x.i}" title="${E(text)}" aria-label="${E(`${x.arch}, ${text}`)}">${strip(x.games)}</button>`;
-    },
-    cell = (arch, a) =>
-      a.length
-        ? `<div class="cell"><span class="tally">${rec(a)}</span><div class="chips">${a.slice(0, CELL).map(chip).join("")}${
-            a.length > CELL
-              ? `<button class="text" data-act="cell" data-opp="${E(arch)}" data-i="${a[0].i}">${a.length - CELL} more</button>`
-              : ""
-          }</div></div>`
-        : '<span class="sr">No matches</span>';
-  return table({
-    id,
-    label: "Matches by opponent and build",
-    cls: "grid",
-    rows: groups(list, (x) => x.arch),
-    sort: { col: 1, asc: false },
-    cols: [
-      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => E(k) },
-      { label: "Matches", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length },
-      { ...rateCol("Match wins", ([, a]) => a), cls: "num c-rate" },
-      ...builds.map(([key, b]) => ({
-        label: `${build(b[0])}<span class="tally">${rec(b)}</span>`,
-        cls: "slot",
-        html: ([k, a]) => cell(k, a.filter((x) => buildKey(x) === key)),
-      })),
-    ],
+    sort: id === "recent" ? undefined : { col: cols.length - 1, asc: false },
   });
 }
 
 /* Views ----------------------------------------------------------------- */
 
-const views = { overview, matches, matchups, sideboard, hands, settings };
+const views = { decks, all: matches, overview, matches, matchups, sideboard, hands };
 
 function render() {
   if (!state) return;
@@ -376,31 +389,40 @@ function render() {
   const at = document.activeElement,
     id = at?.id,
     caret = at?.type === "search" ? at.selectionStart : null;
-  document.title = TABS[tab] + " · PostBoard";
-  $("nav").innerHTML = Object.entries(TABS)
-    .map(
-      ([k, label]) =>
-        `<a id="nav-${k}" href="#${k}"${k === tab ? ' aria-current="page"' : ""}>${E(label)}</a>`,
-    )
-    .join("");
-  // On narrow windows the tabs scroll sideways, so keep the current one in view.
-  const strip = $("nav"),
-    here = strip.querySelector("[aria-current]");
-  strip.scrollLeft = here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
-  const options = select();
-  if (tab === "overview" && !state.config.player && !state.rows.length) {
-    $("bar").innerHTML = "";
-    $("view").innerHTML = setup();
-  } else {
-    const usable = tab !== "settings" && state.rows.length;
-    $("bar").innerHTML =
-      `<h1>${E(TABS[tab])}${
-        usable
-          ? `<span>${plural(pool.length, "match", "matches")}, ${plural(games(pool).length, "game")}</span>`
-          : ""
-      }</h1>` + (usable ? filterBar(options) : "");
-    $("view").innerHTML =
-      tab === "settings" ? settings() : !state.rows.length ? waiting() : pool.length ? views[tab]() : noMatch();
+  const options = select(),
+    fresh = !state.config.player && !state.rows.length;
+  // A deck view with no deck, such as an old bookmark, has nothing to show.
+  if (tab in DECK && pick.deck === ALL.deck) {
+    tab = "decks";
+    history.replaceState(null, "", "#decks");
+  }
+  const inDeck = tab in DECK;
+  document.title = (inDeck ? pick.deck + ", " : "") + TABS[tab] + " · PostBoard";
+  $("nav").innerHTML = links(PAGES, inDeck ? "decks" : tab);
+  $("bar").innerHTML =
+    inDeck || (fresh && tab === "decks")
+      ? ""
+      : `<h1>${E(TABS[tab])}${tab === "all" && pool.length ? `<span>${count(pool)}</span>` : ""}</h1>${
+          tab !== "settings" && state.rows.length ? filterBar(options) : ""
+        }`;
+  $("view").innerHTML =
+    tab === "settings"
+      ? settings()
+      : fresh && tab === "decks"
+        ? setup()
+        : !state.rows.length
+          ? waiting()
+          : inDeck
+            ? deckView(options)
+            : pool.length
+              ? views[tab]()
+              : noMatch();
+  // On narrow windows tabs scroll sideways, so keep the current one in view.
+  for (const strip of document.querySelectorAll("nav")) {
+    const here = strip.querySelector("[aria-current]");
+    if (here)
+      strip.scrollLeft =
+        here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
   }
   reach();
   if (id && at !== document.body && !at.isConnected && $(id)) {
@@ -408,6 +430,15 @@ function render() {
     if (caret !== null) $(id).setSelectionRange(caret, caret);
   }
 }
+
+const links = (tabs, now) =>
+    Object.entries(tabs)
+      .map(
+        ([k, label]) =>
+          `<a id="nav-${k}" href="#${k}"${k === now ? ' aria-current="page"' : ""}>${E(label)}</a>`,
+      )
+      .join(""),
+  count = (a) => `${plural(a.length, "match", "matches")}, ${plural(games(a).length, "game")}`;
 
 // A table wider than its window needs to be scrollable from the keyboard.
 function reach() {
@@ -425,24 +456,171 @@ function filterBar({ decks, versions, opps }) {
         return `<option value="${E(k)}"${k === value ? " selected" : ""}>${E(text)}</option>`;
       })
       .join("")}</select></label>`;
+  const who =
+      field("scope", "Show", Object.entries(SCOPES), scope) +
+      (scope === "Shared"
+        ? field(
+            "author",
+            "From",
+            [
+              ALL.author,
+              ...distinct(state.rows.filter((x) => !x.local).map((x) => x.author)),
+            ],
+            pick.author,
+          )
+        : ""),
+    against = field("opp", "Against", opps, pick.opp),
+    clear = filtered() ? '<button class="text" data-act="clear">Clear filters</button>' : "";
   return `<div class="filters">${
-    field("scope", "Matches", Object.entries(SCOPES), scope) +
-    (scope === "Shared"
-      ? field(
-          "author",
-          "From",
-          [
-            ALL.author,
-            ...distinct(state.rows.filter((x) => !x.local).map((x) => x.author)),
-          ],
-          pick.author,
-        )
-      : "") +
-    field("deck", "Deck", decks, pick.deck) +
-    (pick.deck === ALL.deck ? "" : field("version", "Build", versions, pick.version)) +
-    field("opp", "Against", opps, pick.opp)
-  }${filtered() ? '<button class="text" data-act="clear">Clear filters</button>' : ""}</div>`;
+    tab === "decks"
+      ? who + field("order", "Sort by", Object.entries(ORDERS).map(([k, o]) => [k, o.label]), order)
+      : tab === "all"
+        ? who + field("deck", "Deck", decks, pick.deck) + against + clear
+        : (versions.length > 2 ? field("version", "Build", versions, pick.version) : "") + against + clear
+  }</div>`;
 }
+
+/* Decks ----------------------------------------------------------------- */
+
+const COLORS = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green" },
+  RARITY = ["common", "uncommon", "rare", "mythic"],
+  land = (c) => !!info[c]?.type.split(" // ")[0].includes("Land"),
+  art = (c) => (info[c]?.art ? `/art/${info[c].art}` : ""),
+  ORDERS = {
+    recent: { label: "Last played", by: (a) => Date.parse(newest(a).date) },
+    most: { label: "Matches", by: (a) => a.length },
+    // Ranked like sideboard plans, so one lucky match doesn't lead.
+    best: { label: "Win rate", by: (a) => (wins(a) + 2) / (a.length + 4) },
+  };
+
+function ago(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000,
+    f = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  for (const [unit, n] of [["month", 2629800], ["day", 86400], ["hour", 3600], ["minute", 60]])
+    if (s >= n) return f.format(-Math.floor(s / n), unit);
+  return "just now";
+}
+
+// How many of each color's cards a deck plays, in the game's order.
+const deckColors = (x) =>
+  Object.keys(COLORS)
+    .map((k) => [
+      k,
+      Object.entries(x.main).reduce((n, [c, v]) => n + (info[c]?.colors.includes(k) ? v : 0), 0),
+    ])
+    .filter(([, n]) => n);
+
+const colorBar = (x) =>
+    `<span class="colors" aria-hidden="true">${deckColors(x)
+      .map(([k, n]) => `<i style="flex:${n};background:var(--mana-${k})"></i>`)
+      .join("")}</span>`,
+  pip = (k) => `<i class="pip" style="background:var(--mana-${k})"><svg><use href="#i-${k}" /></svg></i>`,
+  pips = (x) => {
+    const has = deckColors(x).map(([k]) => k);
+    return has.length
+      ? `<span class="pips" role="img" aria-label="${has.map((k) => COLORS[k]).join(", ")}">${has.map(pip).join("")}</span>`
+      : "";
+  };
+
+// A deck's signature cards: its rarest spells, most copies first.
+const keyCards = (x) =>
+  Object.entries(x.main)
+    .filter(([c]) => art(c) && !land(c))
+    .sort(
+      ([a, n], [b, m]) =>
+        RARITY.indexOf(info[b].rarity) * 2 + m - RARITY.indexOf(info[a].rarity) * 2 - n ||
+        info[b].cmc - info[a].cmc,
+    )
+    .map(([c]) => c);
+
+// Style for a win rate shown as a verdict. Too few games stay neutral.
+const verdict = (a) =>
+  a.length < THIN ? "" : rate(a) >= 0.55 ? " good" : rate(a) < 0.45 ? " bad" : "";
+
+function decks() {
+  const list = groups(pool, (x) => x.deck).sort((a, b) => ORDERS[order].by(b[1]) - ORDERS[order].by(a[1]));
+  return `<ul class="decks">${list
+    .map(([name, a], i) => {
+      const x = newest(a),
+        key = keyCards(x),
+        n = distinct(a.map((y) => y.v)).length;
+      return `<li class="tile-deck">${colorBar(x)}
+        <div class="cover">${key[0] ? `<img src="${art(key[0])}" alt="" />` : ""}</div>
+        <div class="face">${pips(x)}
+          <h2><button class="open" id="deck-${i}" data-act="deck" data-deck="${E(name)}">${E(name)}</button></h2>
+          <span class="quiet">${plural(n, "build")}</span>
+          <dl><div><dt>Win rate</dt><dd class="${verdict(a)}">${pct(a)}</dd></div><div><dt>Matches</dt><dd>${rec(a)}</dd></div></dl>
+          <span class="keys" aria-hidden="true">${key
+            .slice(0, 7)
+            .map((c) => `<img src="${art(c)}" alt="" title="${E(c)}" loading="lazy" />`)
+            .join("")}</span></div>
+        <p>Last played <b>${ago(x.date)}</b></p></li>`;
+    })
+    .join("")}</ul>${credit()}`;
+}
+const credit = () =>
+  Object.values(info).some((c) => c?.art)
+    ? '<p class="note">Card art and details come from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>. Art belongs to Wizards of the Coast and its artists.</p>'
+    : "";
+
+function cost(c) {
+  const parts = info[c]?.cost.match(/[^{}]+/g) || [];
+  return parts.length
+    ? `<span class="cost" role="img" aria-label="Costs ${E(parts.join(" "))}">${parts
+        .map((p) => {
+          const k = p.split("/").filter((q) => q in COLORS);
+          return k.length === 1 && p.length === 1
+            ? pip(p)
+            : k.length
+              ? `<i class="pip" style="background:linear-gradient(135deg,var(--mana-${k[0]}) 50%,var(--mana-${k[1] || "C"}) 50%)"></i>`
+              : `<i class="pip">${E(p)}</i>`;
+        })
+        .join("")}</span>`
+    : "";
+}
+
+const inCurve = (d) =>
+  Object.entries(d).sort(
+    ([a], [b]) =>
+      land(a) - land(b) || (info[a]?.cmc ?? 99) - (info[b]?.cmc ?? 99) || a.localeCompare(b),
+  );
+
+function deckView(options) {
+  // Filtering by opponent shouldn't change the list, so take it from the build.
+  const mine = choose(state.rows, scope, pick.author).filter(
+      (x) => x.deck === pick.deck && (pick.version === ALL.version || x.v === pick.version),
+    ),
+    x = newest(mine),
+    list = inCurve(x[half]),
+    size = (d) => Object.values(d).reduce((n, v) => n + v, 0),
+    cover = keyCards(x)[0];
+  return `<div class="deck">
+    <aside><a class="back" href="#decks">${icon("prev")}All decks</a>
+      <div class="list">${colorBar(x)}
+        <header>${cover ? `<img src="${art(cover)}" alt="" />` : ""}<h1>${E(x.deck)}</h1>
+          <span>${pips(x)}<span>${x.v}${pick.version === ALL.version && options.versions.length > 2 ? ", your latest build" : ""}</span></span></header>
+        <div class="segmented" role="group" aria-label="Deck list">${[
+          ["main", "Main deck"],
+          ["side", "Sideboard"],
+        ]
+          .map(
+            ([k, label]) =>
+              `<button id="half-${k}" data-act="half" data-half="${k}" aria-pressed="${half === k}">${label} ${size(x[k])}</button>`,
+          )
+          .join("")}</div>
+        <details id="decklist"${listOpen() ? " open" : ""}><summary>Show the cards</summary><ul>${list
+          .map(
+            ([c, n]) =>
+              `<li>${art(c) ? `<img src="${art(c)}" alt="" loading="lazy" />` : list.some(([d]) => art(d)) ? "<i></i>" : ""}<span>${E(c)}${cost(c)}</span><b>${n}</b></li>`,
+          )
+          .join("") || '<li class="quiet">No cards</li>'}</ul></details>
+        <button data-act="copyDeck" data-i="${x.i}">Copy deck for Arena</button></div></aside>
+    <div class="work"><nav aria-label="${E(x.deck)}">${links(DECK, tab)}</nav>
+      <div class="bar"><span class="quiet">${count(pool)}</span>${filterBar(options)}</div>
+      ${pool.length ? views[tab]() : noMatch()}${credit()}</div></div>`;
+}
+// Beside the results the list is always open. Stacked above them it starts closed.
+const listOpen = () => matchMedia("(min-width: 60.0625rem)").matches || $("decklist")?.open;
 
 function setup() {
   return `<div class="setup">
@@ -478,7 +656,7 @@ const waiting = () =>
       <p>Finish a match as ${E(state.config.player)} with Detailed Logs on. PostBoard checks every 30 seconds.</p>
       <p class="quiet">You can close this tab and keep playing. Open PostBoard from the Start menu to come back.</p></div>`
       : `<div class="empty"><h2>No matches yet</h2>
-      <p><a href="#overview">Set up tracking</a> to record your own, or <a href="#settings">import a friend's file</a>.</p></div>`,
+      <p><a href="#decks">Set up tracking</a> to record your own, or <a href="#settings">import a friend's file</a>.</p></div>`,
   noMatch = () =>
     scope === "Shared" && !state.rows.some((x) => !x.local)
       ? `<div class="empty"><h2>No matches from friends yet</h2>
@@ -523,13 +701,13 @@ function overview() {
         </table></div>
       </div>
     </div>
-    <div class="block"><h2>Your builds</h2>${table({
+    <div class="block"><h2>Builds</h2>${table({
       id: "builds",
       label: "Results by build",
       rows: groups(pool, buildKey),
       sort: { col: 1, asc: false },
       cols: [
-        { label: "Deck", asc: true, sort: ([, a]) => a[0].deck, html: ([, a]) => build(a[0]) },
+        { label: "Build", asc: true, sort: ([, a]) => a[0].v, html: ([, a]) => a[0].v },
         matchCount,
         rateCol("Match wins", ([, a]) => a),
         shiftCol(of),
@@ -538,7 +716,7 @@ function overview() {
         { label: "Last played", cls: "num", sort: ([, a]) => a[0].date, html: ([, a]) => day(a[0].date) },
       ],
     })}</div>
-    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches</a></div>${matchMatrix("recent", pool.slice(0, 15))}</div>`;
+    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All of this deck's matches</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`;
 }
 const matchCount = {
   label: "Matches",
@@ -548,67 +726,68 @@ const matchCount = {
 };
 
 function matches() {
-  const views = `<div class="head"><div class="segmented" role="group" aria-label="View">${[
-    ["matrix", "Matrix"],
-    ["list", "By date"],
-  ]
-    .map(
-      ([k, label]) =>
-        `<button id="view-${k}" data-act="layout" data-layout="${k}" aria-pressed="${layout === k}">${label}</button>`,
-    )
-    .join("")}</div></div>`;
-  if (layout === "matrix") return views + matchMatrix("matches", pool);
   return (
-    views +
-    matchTable("matchlist", pool, limit) +
+    matchTable("matches", pool, limit) +
     (pool.length > limit
       ? `<p class="note">Showing ${limit} of ${pool.length}. <button id="more" class="text" data-act="more">Show ${Math.min(PAGE, pool.length - limit)} more</button></p>`
       : "")
   );
 }
 
+
 function matchups() {
   const of = ([, a]) => games(a),
     rows = groups(pool, (x) => x.arch),
-    builds = groups(pool, buildKey);
+    builds = groups(pool, (x) => x.v).sort((a, b) => a[0].slice(1) - b[0].slice(1)),
+    heat = (label, get, more = {}) => ({
+      label,
+      cls: "heat",
+      sort: (r) => rate(get(r)),
+      tone: (r) => get(r),
+      html: (r) => heatHtml(get(r)),
+      ...more,
+    }),
+    drill = (r, a, v) =>
+      a.length
+        ? `<button class="open" data-act="cell" data-opp="${E(r[0])}" data-v="${v}" title="Show these matches">${heatHtml(a)}</button>`
+        : heatHtml(a);
   return `${table({
     id: "matchups",
-    label: "Results by opponent",
+    label: "Win rates by opponent",
+    cls: "grid",
     rows,
+    foot: ["All opponents", pool],
     sort: { col: 1, asc: false },
     cols: [
       {
         label: "Opponent",
         asc: true,
         sort: ([k]) => k,
-        html: ([k]) =>
-          `<button class="text" data-act="against" data-opp="${E(k)}" title="Show these matches">${E(k)}</button>`,
+        html: (r) =>
+          r[0] === "All opponents"
+            ? r[0]
+            : `<button class="text" data-act="against" data-opp="${E(r[0])}" title="Show these matches">${E(r[0])}</button>`,
       },
       matchCount,
-      rateCol("Match wins", ([, a]) => a),
-      shiftCol(of),
-      rateCol(KEY1, (r) => game1(of(r))),
-      rateCol(KEY2, (r) => postboard(of(r))),
-      rateCol("Post, on the play", (r) => onPlay(postboard(of(r)))),
-      rateCol("Post, on the draw", (r) => onDraw(postboard(of(r)))),
+      heat("Match wins", ([, a]) => a),
+      heat(KEY1, (r) => game1(of(r))),
+      heat(KEY2, (r) => postboard(of(r))),
+      heat("Post, play", (r) => onPlay(postboard(of(r)))),
+      heat("Post, draw", (r) => onDraw(postboard(of(r)))),
+      ...(builds.length > 1
+        ? builds.map(([v], i) => {
+            const get = ([, a]) => a.filter((x) => x.v === v);
+            return heat(`${v}<span class="sr"> match wins</span>`, get, {
+              cls: "heat" + (i ? "" : " split"),
+              html: (r) => (r[0] === "All opponents" ? heatHtml(get(r)) : drill(r, get(r), v)),
+            });
+          })
+        : []),
     ],
   })}
-  <p class="note">Dimmed win rates come from fewer than ${THIN} games.</p>
-  ${
-    builds.length > 1
-      ? `<div class="block"><h2>Match wins by build</h2>${table({
-          id: "matrix",
-          label: "Match wins by opponent and build",
-          rows,
-          cols: [
-            { label: "Opponent", html: ([k]) => E(k) },
-            ...builds.map(([, b]) =>
-              rateCol(build(b[0]), ([, a]) => a.filter((x) => buildKey(x) === buildKey(b[0]))),
-            ),
-          ],
-        })}</div>`
-      : ""
-  }
+  <p class="note">Green is above even and red is below. The color gets stronger with more games, so a 1–0 stays pale.${
+    builds.length > 1 ? ` ${builds[0][0]} to ${builds.at(-1)[0]} are match wins with each build.` : ""
+  }</p>
   <div class="block"><div class="head"><h2>How opponents are named</h2>${metaButton()}</div>
     <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>
     <p class="note">Pending means not compared yet. Unknown means too few cards were seen. Ambiguous means more than one deck fits. You can name any of them in a match review.</p></div>`;
@@ -676,12 +855,12 @@ function sideboard() {
       .map(
         ([k, b], i) =>
           `<li><button id="plan-${i}" data-act="plan" data-plan="${E(k)}" aria-pressed="${k === plan}">${E(b[0].x.arch)}<span>${pct(b)}</span>${
-            many ? `<span>${E(b[0].x.deck.length > 26 ? b[0].x.deck.slice(0, 25) + "…" : b[0].x.deck)} ${b[0].x.v}</span>` : `<span>${plural(b.length, "game")}</span>`
+            many ? `<span>${b[0].x.v}</span>` : `<span>${plural(b.length, "game")}</span>`
           }<span>${rec(b)}</span></button></li>`,
       )
       .join("")}</ul>
     <div>
-      <div class="head"><div><h2>${E(x.arch)}</h2><span class="quiet">with ${build(x)}</span></div>${seats}</div>
+      <div class="head"><div><h2>${E(x.arch)}</h2><span class="quiet">with ${x.v}</span></div>${seats}</div>
       ${table({
         id: "guide-shift",
         label: "Game 1 and postboard results",
@@ -1275,21 +1454,34 @@ const actions = {
     render();
   },
   clear() {
-    scope = "Personal";
-    pick = { ...ALL };
+    if (tab in DECK) pick = { ...pick, version: ALL.version, opp: ALL.opp };
+    else {
+      scope = "Personal";
+      pick = { ...ALL };
+    }
     render();
-    $("f-scope")?.focus();
+    $(tab in DECK ? "f-opp" : "f-scope")?.focus();
   },
-  layout(el) {
-    layout = el.dataset.layout;
+  deck(el) {
+    openDeck(el.dataset.deck);
+    location.hash = "overview";
+  },
+  half(el) {
+    half = el.dataset.half;
     render();
+  },
+  async copyDeck(el) {
+    const x = state.rows[+el.dataset.i],
+      lines = (d) => inCurve(d).map(([c, n]) => `${n} ${c}`);
+    await navigator.clipboard.writeText(
+      ["Deck", ...lines(x.main), "", "Sideboard", ...lines(x.side)].join("\n"),
+    );
+    note("Deck copied. In Arena, open Decks and choose Import.");
   },
   cell(el) {
-    const x = state.rows[+el.dataset.i];
-    pick = { ...pick, deck: x.deck, version: x.v, opp: el.dataset.opp };
-    layout = "list";
-    if (tab === "matches") render();
-    else location.hash = "matches";
+    pick.opp = el.dataset.opp;
+    pick.version = el.dataset.v;
+    location.hash = "matches";
   },
   against(el) {
     pick.opp = el.dataset.opp;
@@ -1339,6 +1531,7 @@ const changes = {
   filter(el) {
     const { key } = el.dataset;
     if (key === "scope") scope = el.value;
+    else if (key === "order") order = el.value;
     else pick[key] = el.value;
     if (key === "deck") pick.version = ALL.version;
     limit = PAGE;
@@ -1369,7 +1562,7 @@ const submits = {
         player: $("player").value.trim().replace(/#\d+$/, ""),
         folder: $("folder").value,
       });
-      if (first && tab !== "overview") location.hash = "overview";
+      if (first && tab !== "decks") location.hash = "decks";
       await load();
       note(first ? "Tracking started" : "Tracking settings saved");
     },
@@ -1434,7 +1627,8 @@ document.addEventListener("submit", (e) => {
 
 function route() {
   const next = location.hash.slice(1);
-  tab = next in TABS ? next : "overview";
+  tab = next in TABS ? next : "decks";
+  if (tab === "decks" || tab === "all") pick = { ...ALL, author: pick.author };
   limit = PAGE;
   render();
   scrollTo(0, 0);
@@ -1443,10 +1637,21 @@ addEventListener("hashchange", route);
 $("dlg").onclose = () => {
   clearInterval(clock);
   // Renaming redraws the list, so find the row again rather than trust the browser.
-  const place = tab === "overview" ? "recent-" : layout === "matrix" ? "matches-" : "matchlist-";
-  $(place + current.id)?.focus();
+  $((tab === "overview" ? "recent-" : "matches-") + current.id)?.focus();
   if ($("toast").parentNode === $("dlg")) document.body.append($("toast"));
 };
+
+// Remember the open deck across a reload.
+const DECK_KEY = "postboard-deck";
+function openDeck(name) {
+  pick = { ...pick, deck: name, version: ALL.version, opp: ALL.opp };
+  try {
+    sessionStorage.setItem(DECK_KEY, name);
+  } catch {}
+}
+try {
+  pick.deck = sessionStorage.getItem(DECK_KEY) || ALL.deck;
+} catch {}
 
 route();
 load().catch((e) => note(e.message));

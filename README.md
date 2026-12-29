@@ -24,14 +24,14 @@ To release, run the **Windows release** workflow with a new version such as `v0.
 
 ## Running from source
 
-A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Arena log or player information is sent to MTGDecks.
+A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Arena log or player information is sent to MTGDecks or Scryfall.
 
 ## Run
 
 1. Extract this directory. Double-click Start.bat or run `py -3 app.py` in PowerShell for diagnostics. The interface opens at http://127.0.0.1:8765/ . Closing the browser leaves the process running. Settings & sharing → Stop PostBoard shuts it down. Start it again after a reboot, or turn on starting at sign-in there.
 2. Enter your display name without the numeric suffix and your MTGA_Data directory under Settings & sharing. Choose **Start tracking**. The tracker checks local UTC_Log files in Logs recursively every 30 seconds and reads the latest Downloads/Raw/Raw_CardDatabase_*.mtga read-only, picking up a new one while running. Refresh after the first scan. The initial import can take several seconds. It requires both a completed match and the relevant detailed log messages. A missing or unsupported match may be skipped. The status line counts matches that could not be saved.
 3. To import archived sessions, use a separate folder named MTGA_Data with Logs and Downloads/Raw subfolders, then return to the live path with the same player. Keep one player per data directory. Local SQLite and references live under %USERPROFILE%\LanternArena. Set LANTERN_HOME to use another folder. To combine that with starting at sign-in, set it as a Windows user environment variable. Back up that folder while stopped. Keep private files outside the source folder.
-4. Matches shows every match in a grid of opponents and builds, or by date. Open one for each game's hands, sideboarding and replay, or to change the opponent's deck. The dashboard refreshes every 30 seconds outside Settings and match reviews. Match times are shown in your time zone. Files and reference dates use UTC.
+4. Pick a deck to see its overview, matches, matchups, sideboard plans and opening hands. All matches lists every deck's. Open a match for each game's hands, sideboarding and replay, or to change the opponent's deck. The dashboard refreshes every 30 seconds outside Settings and match reviews. Match times are shown in your time zone. Files and reference dates use UTC.
 
 ## Archetypes and plans
 
@@ -42,6 +42,10 @@ A successful sync reviews pending matches, including older ones, against current
 Optional fallback when monthly data is unavailable: put one user-authorized averaged Arena text list per archetype in References/YYYY-MM-DD_YYYY-MM-DD inside the data directory. Use 14 inclusive UTC dates ending on the match's start date. Example folder 2026-12-16_2026-12-29. File name is the archetype. Use Deck, quantity/name lines and optional Sideboard. At least two averages are needed. Sync files manually by end date or let today's folder load at startup and daily rollover.
 
 The first assigned labels and evidence are saved per seat. Sync never rewrites them. Pending matches are checked in bulk on sync and can be corrected manually. Unknown and Ambiguous are abstentions. First-game evidence ignores sideboard-only cards. Full reads count sideboard-only hits at quarter weight. Observed cards may include generated cards. The matrix and guide use the saved full-match read, so they can include information learned later. Each guide groups exact swaps vs game one within a single build and matchup. It ranks plans by (wins + 2)/(games + 4) and suggests only plans seen in at least three unique matches. This is descriptive, not proof of causality. Pending and ambiguous groups do not generate recommendations.
+
+## Card art
+
+PostBoard gets card art, colors and mana costs from [Scryfall](https://scryfall.com). It sends only the names of cards in recorded decks, asks once per card, and keeps the results in the data folder. Without a connection the dashboard works the same, minus the art.
 
 ## Sharing
 

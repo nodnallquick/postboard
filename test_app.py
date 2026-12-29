@@ -434,6 +434,41 @@ class StartupTests(unittest.TestCase):
             browser.assert_not_called()
 
 
+class CardTests(unittest.TestCase):
+    CARD = dict(name="Made Up // Other Half", colors=["U"], mana_cost="{1}{U} // {2}",
+                cmc=2.0, type_line="Creature", rarity="rare", artist="Someone",
+                image_uris=dict(art_crop=app.cards.IMAGES + "a.jpg"))
+
+    def answer(self, *cards):
+        return patch.object(app.cards, "urlopen", side_effect=lambda *a, **k: io.BytesIO(
+            json.dumps(dict(data=list(cards))).encode()))
+
+    def test_details_are_asked_for_once(self):
+        with self.answer(self.CARD) as web:
+            first = app.card_details(["Made Up", "Not A Card", "#123"])
+            again = app.card_details(["Made Up", "Not A Card"])
+        self.assertEqual(first, again)
+        self.assertEqual(web.call_count, 1)
+        sent = json.loads(web.call_args.args[0].data)
+        self.assertEqual(sent, {"identifiers": [{"name": "Made Up"}, {"name": "Not A Card"}]})
+        self.assertEqual(list(first), ["Made Up"])
+        self.assertEqual((first["Made Up"]["cost"], first["Made Up"]["colors"]), ("{1}{U}", ["U"]))
+        self.assertNotIn("url", first["Made Up"])
+
+    def test_art_is_kept_and_only_from_scryfall(self):
+        with self.answer(self.CARD | dict(name="Pictured")):
+            art = app.card_details(["Pictured"])["Pictured"]["art"]
+        with patch.object(app.cards, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b"\xff\xd8x")) as web:
+            self.assertEqual(app.card_art(art), app.card_art(art))
+        self.assertEqual(web.call_count, 1)
+        with self.assertRaises(ValueError):
+            app.card_art("../matches")
+        elsewhere = app.cards.describe(self.CARD | dict(image_uris=dict(art_crop="http://127.0.0.1/a.jpg")))
+        self.assertEqual(elsewhere["url"], "")
+        with self.assertRaises(ValueError):
+            app.cards.picture("http://127.0.0.1/a.jpg")
+
+
 class UpdateTests(unittest.TestCase):
     def setUp(self):
         for name, value in dict(release=None, message="", current=lambda: "0.4.0").items():
