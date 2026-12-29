@@ -41,22 +41,24 @@ async function api(path, body = {}) {
 
 const PAGES = {
     decks: "Decks",
+    matrix: "Matchup matrix",
     all: "All matches",
     settings: "Settings & sharing",
   },
   // These only make sense for one deck, so they open inside it.
   DECK = {
     overview: "Overview",
-    matches: "Matches",
     matchups: "Matchups",
     sideboard: "Sideboard",
+    matches: "Matches",
     hands: "Opening hands",
+    list: "Deck list",
   },
   TABS = { ...PAGES, ...DECK },
   ALL = {
     author: "All contributors",
     deck: "All decks",
-    version: "All builds",
+    version: "All versions",
     opp: "All opponents",
   },
   SCOPES = { Personal: "Mine", Shared: "Friends", Combined: "Everyone" },
@@ -72,7 +74,8 @@ let state,
   plan = "", // The matchup open under Sideboard.
   search = "",
   order = "recent", // How Decks is sorted.
-  half = "main", // The part of the deck list on show.
+  measure = "match", // What the matchup matrix counts.
+  arrive = null, // Filters to apply when the next page opens.
   info = {}, // Card details by name.
   limit = PAGE,
   sorts = {},
@@ -258,8 +261,8 @@ const strip = (list) =>
     return `${x.win ? "Won" : "Lost"} ${w}–${x.games.length - w}`;
   };
 
-const build = (x) => `${E(x.deck)} <span class="build">${x.v}</span>`,
-  buildKey = (x) => x.deck + "\n" + x.v;
+// Versions of a deck are combined everywhere until someone picks one.
+const version = (v) => "Version " + v.slice(1);
 
 function when(iso, long = false) {
   const d = new Date(iso);
@@ -347,9 +350,9 @@ function matchTable(id, rows, max) {
     },
     { label: "Games", html: (x) => strip(x.games) },
     { label: "Result", sort: (x) => +x.win, html: result },
-    tab === "all"
-      ? { label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: build }
-      : { label: "Build", asc: true, cls: "c-deck", sort: (x) => x.v, html: (x) => x.v },
+    ...(tab === "all"
+      ? [{ label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: (x) => E(x.deck) }]
+      : []),
     ...(scope === "Personal"
       ? []
       : [
@@ -381,7 +384,7 @@ function matchTable(id, rows, max) {
 
 /* Views ----------------------------------------------------------------- */
 
-const views = { decks, all: matches, overview, matches, matchups, sideboard, hands };
+const views = { decks, matrix, all: matches, overview, matches, matchups, sideboard, hands, list: deckList };
 
 function render() {
   if (!state) return;
@@ -402,7 +405,7 @@ function render() {
   $("bar").innerHTML =
     inDeck || (fresh && tab === "decks")
       ? ""
-      : `<h1>${E(TABS[tab])}${tab === "all" && pool.length ? `<span>${count(pool)}</span>` : ""}</h1>${
+      : `<h1>${E(TABS[tab])}${(tab === "all" || tab === "matrix") && pool.length ? `<span>${count(pool)}</span>` : ""}</h1>${
           tab !== "settings" && state.rows.length ? filterBar(options) : ""
         }`;
   $("view").innerHTML =
@@ -472,11 +475,15 @@ function filterBar({ decks, versions, opps }) {
     against = field("opp", "Against", opps, pick.opp),
     clear = filtered() ? '<button class="text" data-act="clear">Clear filters</button>' : "";
   return `<div class="filters">${
-    tab === "decks"
+    tab === "matrix"
+      ? who
+      : tab === "decks"
       ? who + field("order", "Sort by", Object.entries(ORDERS).map(([k, o]) => [k, o.label]), order)
       : tab === "all"
         ? who + field("deck", "Deck", decks, pick.deck) + against + clear
-        : (versions.length > 2 ? field("version", "Build", versions, pick.version) : "") + against + clear
+        : (pick.version === ALL.version
+            ? ""
+            : field("version", "Only", versions.map((v) => [v, v === ALL.version ? v : version(v)]), pick.version)) + against + clear
   }</div>`;
 }
 
@@ -539,25 +546,29 @@ const verdict = (a) =>
 
 function decks() {
   const list = groups(pool, (x) => x.deck).sort((a, b) => ORDERS[order].by(b[1]) - ORDERS[order].by(a[1]));
-  return `<ul class="decks">${list
+  return `<div class="legend-row"><span>Recent matches</span><span class="ends">${KEY1}${KEY2}</span><span>Match wins</span></div>
+  <ul class="decks">${list
     .map(([name, a], i) => {
       const x = newest(a),
-        key = keyCards(x),
-        n = distinct(a.map((y) => y.v)).length;
-      return `<li class="tile-deck">${colorBar(x)}
-        <div class="cover">${key[0] ? `<img src="${art(key[0])}" alt="" />` : ""}</div>
-        <div class="face">${pips(x)}
-          <h2><button class="open" id="deck-${i}" data-act="deck" data-deck="${E(name)}">${E(name)}</button></h2>
-          <span class="quiet">${plural(n, "build")}</span>
-          <dl><div><dt>Win rate</dt><dd class="${verdict(a)}">${pct(a)}</dd></div><div><dt>Matches</dt><dd>${rec(a)}</dd></div></dl>
-          <span class="keys" aria-hidden="true">${key
-            .slice(0, 7)
-            .map((c) => `<img src="${art(c)}" alt="" title="${E(c)}" loading="lazy" />`)
-            .join("")}</span></div>
-        <p>Last played <b>${ago(x.date)}</b></p></li>`;
+        gs = games(a),
+        cover = keyCards(x)[0];
+      return `<li>
+        <span class="cover">${cover ? `<img src="${art(cover)}" alt="" />` : ""}</span>
+        <div class="who"><h2><button class="open" id="deck-${i}" data-act="deck" data-deck="${E(name)}">${E(name)}</button></h2>
+          <p>${pips(x)}<span>Played ${ago(x.date)}</span></p></div>
+        ${form(a, 20)}
+        <div class="trend">${shift(game1(gs), postboard(gs))}<span class="ends"><span>${pct(game1(gs))}</span><span>${pct(postboard(gs))}</span></span></div>
+        <p class="verdict"><b class="${verdict(a)}">${pct(a)}</b><span>${rec(a)}</span></p></li>`;
     })
     .join("")}</ul>${credit()}`;
 }
+// Wins stand above the line and losses hang below it, oldest first.
+const form = (a, n) => {
+  const last = a.slice(0, n).reverse();
+  return `<div class="form" role="img" aria-label="Last ${last.length} matches, oldest first: ${wins(last)} won, ${last.length - wins(last)} lost">${last
+    .map((x) => `<i${x.win ? ' class="won"' : ""}></i>`)
+    .join("")}</div>`;
+};
 const credit = () =>
   Object.values(info).some((c) => c?.art)
     ? '<p class="note">Card art and details come from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>. Art belongs to Wizards of the Coast and its artists.</p>'
@@ -580,47 +591,101 @@ function cost(c) {
 }
 
 const inCurve = (d) =>
-  Object.entries(d).sort(
-    ([a], [b]) =>
-      land(a) - land(b) || (info[a]?.cmc ?? 99) - (info[b]?.cmc ?? 99) || a.localeCompare(b),
-  );
+    Object.entries(d).sort(
+      ([a], [b]) =>
+        land(a) - land(b) || (info[a]?.cmc ?? 99) - (info[b]?.cmc ?? 99) || a.localeCompare(b),
+    ),
+  size = (d) => Object.values(d).reduce((n, v) => n + v, 0),
+  // This deck's matches before any opponent filter.
+  deckRows = () => choose(state.rows, scope, pick.author).filter((x) => x.deck === pick.deck);
 
 function deckView(options) {
-  // Filtering by opponent shouldn't change the list, so take it from the build.
-  const mine = choose(state.rows, scope, pick.author).filter(
-      (x) => x.deck === pick.deck && (pick.version === ALL.version || x.v === pick.version),
-    ),
+  const mine = deckRows(),
     x = newest(mine),
-    list = inCurve(x[half]),
-    size = (d) => Object.values(d).reduce((n, v) => n + v, 0),
     cover = keyCards(x)[0];
-  return `<div class="deck">
-    <aside><a class="back" href="#decks">${icon("prev")}All decks</a>
-      <div class="list">${colorBar(x)}
-        <header>${cover ? `<img src="${art(cover)}" alt="" />` : ""}<h1>${E(x.deck)}</h1>
-          <span>${pips(x)}<span>${x.v}${pick.version === ALL.version && options.versions.length > 2 ? ", your latest build" : ""}</span></span></header>
-        <div class="segmented" role="group" aria-label="Deck list">${[
-          ["main", "Main deck"],
-          ["side", "Sideboard"],
-        ]
-          .map(
-            ([k, label]) =>
-              `<button id="half-${k}" data-act="half" data-half="${k}" aria-pressed="${half === k}">${label} ${size(x[k])}</button>`,
-          )
-          .join("")}</div>
-        <details id="decklist"${listOpen() ? " open" : ""}><summary>Show the cards</summary><ul>${list
-          .map(
-            ([c, n]) =>
-              `<li>${art(c) ? `<img src="${art(c)}" alt="" loading="lazy" />` : list.some(([d]) => art(d)) ? "<i></i>" : ""}<span>${E(c)}${cost(c)}</span><b>${n}</b></li>`,
-          )
-          .join("") || '<li class="quiet">No cards</li>'}</ul></details>
-        <button data-act="copyDeck" data-i="${x.i}">Copy deck for Arena</button></div></aside>
-    <div class="work"><nav aria-label="${E(x.deck)}">${links(DECK, tab)}</nav>
-      <div class="bar"><span class="quiet">${count(pool)}</span>${filterBar(options)}</div>
-      ${pool.length ? views[tab]() : noMatch()}${credit()}</div></div>`;
+  return `<header class="banner">${cover ? `<img src="${art(cover)}" alt="" />` : ""}
+      <a class="back" href="#decks">${icon("prev")}Decks</a>
+      <h1>${E(x.deck)}</h1>
+      <p>${pips(x)}<span>${count(mine)}, last played ${ago(x.date)}</span></p></header>
+    <div class="local"><nav aria-label="${E(x.deck)}">${links(DECK, tab)}</nav>${
+      tab === "list" ? "" : filterBar(options)
+    }</div>
+    ${tab === "list" ? deckList() : pool.length ? views[tab]() : noMatch()}`;
 }
-// Beside the results the list is always open. Stacked above them it starts closed.
-const listOpen = () => matchMedia("(min-width: 60.0625rem)").matches || $("decklist")?.open;
+
+// The list as written on paper: grouped by what the cards are, sideboard last.
+const KINDS = [
+  ["Creatures", /Creature/],
+  ["Planeswalkers", /Planeswalker/],
+  ["Instants and sorceries", /Instant|Sorcery/],
+  ["Artifacts", /Artifact/],
+  ["Enchantments", /Enchantment/],
+  ["Other", /./],
+];
+function byKind(d) {
+  const kind = (c) => {
+      const type = (info[c]?.type || "").split(" // ")[0];
+      return !type ? "Cards" : type.includes("Land") ? "Lands" : KINDS.find(([, t]) => t.test(type))[0];
+    },
+    order = [...KINDS.map(([k]) => k), "Cards", "Lands"];
+  return groups(inCurve(d), ([c]) => kind(c)).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+}
+const sheet = (title, rows) =>
+  `<section><h3>${title} <span class="quiet">${rows.reduce((n, [, v]) => n + v, 0)}</span></h3><ul>${rows
+    .map(([c, n]) => `<li><b>${n}</b><span>${E(c)}</span>${cost(c)}</li>`)
+    .join("")}</ul></section>`;
+
+// Cards gained and lost since the version before.
+function changed(x, before) {
+  const diff = (a, b) =>
+      Object.fromEntries(
+        Object.entries(a)
+          .map(([c, n]) => [c, n - (b[c] || 0)])
+          .filter(([, n]) => n > 0),
+      ),
+    line = (label, k) => {
+      const added = diff(x[k], before[k]),
+        gone = diff(before[k], x[k]);
+      return size(added) + size(gone)
+        ? `<p><span class="quiet">${label}:</span> ${[
+            size(added) && "added " + inline(added),
+            size(gone) && "removed " + inline(gone),
+          ]
+            .filter(Boolean)
+            .join("; ")}</p>`
+        : "";
+    };
+  return line("Main deck", "main") + line("Sideboard", "side");
+}
+
+function deckList() {
+  const mine = deckRows(),
+    versions = groups(mine, (x) => x.v).sort((a, b) => b[0].slice(1) - a[0].slice(1)),
+    one = pick.version !== ALL.version,
+    x = newest(one ? mine.filter((y) => y.v === pick.version) : mine);
+  return `<div class="paper"><div class="head"><h2>${
+      one ? version(x.v) : versions.length > 1 ? "Latest list" : "Main deck and sideboard"
+    }</h2><button data-act="copyDeck" data-i="${x.i}">Copy deck for Arena</button></div>
+    <div class="sheet"><div class="main">${byKind(x.main)
+      .map(([k, rows]) => sheet(k, rows))
+      .join("")}</div>
+      <div class="side-list">${Object.keys(x.side).length ? sheet("Sideboard", inCurve(x.side)) : ""}</div></div></div>
+    ${
+      versions.length > 1
+        ? `<div class="block"><h2>Versions</h2>
+      <p class="quiet">Results combine every version unless you pick one here.</p>
+      <ol class="versions">${versions
+        .map(([v, a], i) => {
+          const on = pick.version === v;
+          return `<li><div><h3>${version(v)}</h3><span class="quiet">From ${day(a.at(-1).date)}</span></div>
+          <div>${versions[i + 1] ? changed(a[0], versions[i + 1][1][0]) : '<p class="quiet">First recorded list</p>'}</div>
+          <p>${rateHtml(a)}</p>
+          <button id="v-${v}" data-act="version" data-v="${v}" aria-pressed="${on}">${on ? "Show all versions" : "Show only this"}</button></li>`;
+        })
+        .join("")}</ol></div>`
+        : ""
+    }${credit()}`;
+}
 
 function setup() {
   return `<div class="setup">
@@ -679,19 +744,17 @@ function overview() {
   const gs = games(pool),
     g1 = game1(gs),
     post = postboard(gs),
-    form = pool.slice(0, 30).reverse(),
+    foe = pick.opp === ALL.opp ? "" : pick.opp,
     cell = (a) => `<td class="num">${rateHtml(a)}</td>`,
     row = (name, a, marks) =>
       `<tr><th scope="row">${name}</th><td>${marks}</td>${cell(a)}${cell(onPlay(a))}${cell(onDraw(a))}</tr>`,
     of = ([, a]) => games(a);
   return `<div class="lead">
-      <div><h2>Match win rate</h2>
+      <div><h2>${foe ? "Against " + E(foe) : "Match win rate"}</h2>
         <b class="figure">${pct(pool)}</b>
         <span>${rec(pool)} in ${plural(pool.length, "match", "matches")}</span>
-        <div class="form" role="img" aria-label="Last ${form.length} matches, oldest first: ${wins(form)} won, ${form.length - wins(form)} lost">${form
-          .map((x) => `<i${x.win ? ' class="won"' : ""}></i>`)
-          .join("")}</div>
-        <span class="small quiet">Last ${form.length}: wins up, losses down</span>
+        ${form(pool, 30)}
+        <span class="small quiet">Last ${Math.min(30, pool.length)}: wins up, losses down</span>
       </div>
       <div class="phases"><h2>${headline(g1, post)}</h2>
         <div class="scroll"><table aria-label="Game win rate by phase and seat">
@@ -701,22 +764,26 @@ function overview() {
         </table></div>
       </div>
     </div>
-    <div class="block"><h2>Builds</h2>${table({
-      id: "builds",
-      label: "Results by build",
-      rows: groups(pool, buildKey),
-      sort: { col: 1, asc: false },
+    ${
+      foe
+        ? (post.length && !UNREAD.includes(foe)
+            ? (({ top, best }) => planHtml(top, best))(rankPlans(post))
+            : "") + `<div class="block"><h2>Matches</h2>${matchTable("recent", pool)}</div>`
+        : `<div class="block"><div class="head"><h2>Most played matchups</h2><a href="#matchups">All matchups</a></div>${table({
+      id: "top",
+      label: "Most played matchups",
+      rows: groups(pool, (x) => x.arch).slice(0, 5),
       cols: [
-        { label: "Build", asc: true, sort: ([, a]) => a[0].v, html: ([, a]) => a[0].v },
-        matchCount,
-        rateCol("Match wins", ([, a]) => a),
+        { label: "Opponent", html: ([k]) => E(k) },
+        { ...matchCount, sort: undefined },
+        { ...rateCol("Match wins", ([, a]) => a), sort: undefined },
         shiftCol(of),
-        rateCol(KEY1, (r) => game1(of(r))),
-        rateCol(KEY2, (r) => postboard(of(r))),
-        { label: "Last played", cls: "num", sort: ([, a]) => a[0].date, html: ([, a]) => day(a[0].date) },
+        { ...rateCol(KEY1, (r) => game1(of(r))), sort: undefined },
+        { ...rateCol(KEY2, (r) => postboard(of(r))), sort: undefined },
       ],
     })}</div>
-    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All of this deck's matches</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`;
+    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches with this deck</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`
+    }`;
 }
 const matchCount = {
   label: "Matches",
@@ -735,28 +802,96 @@ function matches() {
 }
 
 
+// What the full matrix can count. Each takes matches and returns results to tally.
+const MEASURES = {
+  match: ["Match wins", (a) => a],
+  game1: ["Game 1", (a) => game1(games(a))],
+  post: ["Postboard", (a) => postboard(games(a))],
+  play: ["On the play", (a) => onPlay(games(a))],
+  draw: ["On the draw", (a) => onDraw(games(a))],
+};
+const EVERY = "All opponents",
+  // A heat cell that opens what is behind it.
+  dig = (a, matches, act, data, label) =>
+    matches.length
+      ? `<button class="open" data-act="${act}" ${data} aria-label="${E(`${label}, ${a.length ? `${pct(a)}, ${rec(a)}` : "no games"}`)}">${heatHtml(a)}</button>`
+      : heatHtml(a);
+
+function matrix() {
+  const [name, of] = MEASURES[measure],
+    decks = groups(pool, (x) => x.deck),
+    seat = (r, deck) => r[1].filter((x) => x.deck === deck);
+  return `<div class="segmented" role="group" aria-label="Show">${Object.entries(MEASURES)
+    .map(
+      ([k, [label]]) =>
+        `<button id="measure-${k}" data-act="measure" data-measure="${k}" aria-pressed="${measure === k}">${label}</button>`,
+    )
+    .join("")}</div>
+  <div class="matrix">${table({
+    id: "matrix",
+    label: name + " by opponent and deck",
+    cls: "grid",
+    rows: groups(pool, (x) => x.arch),
+    foot: [EVERY, pool],
+    sort: { col: 1, asc: false },
+    cols: [
+      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => E(k) },
+      matchCount,
+      ...(decks.length > 1
+        ? [
+            {
+              label: "All decks",
+              cls: "heat",
+              sort: (r) => rate(of(r[1])),
+              tone: (r) => of(r[1]),
+              html: (r) =>
+                r[0] === EVERY
+                  ? heatHtml(of(r[1]))
+                  : dig(of(r[1]), r[1], "digAll", `data-opp="${E(r[0])}"`, `All decks against ${r[0]}`),
+            },
+          ]
+        : []),
+      ...decks.map(([deck], i) => ({
+        label: E(deck),
+        cls: "heat deckcol" + (i || decks.length === 1 ? "" : " split"),
+        sort: (r) => rate(of(seat(r, deck))),
+        tone: (r) => of(seat(r, deck)),
+        html: (r) =>
+          dig(
+            of(seat(r, deck)),
+            seat(r, deck),
+            "dig",
+            `data-deck="${E(deck)}" data-opp="${E(r[0])}"`,
+            `${deck} against ${r[0]}`,
+          ),
+      })),
+    ],
+  })}</div>
+  <p class="note">Pick a cell to see that matchup. ${TINT}</p>`;
+}
+const TINT =
+  "Green is above even and red is below. The color gets stronger with more games, so a 1–0 stays pale.";
+
 function matchups() {
   const of = ([, a]) => games(a),
     rows = groups(pool, (x) => x.arch),
-    builds = groups(pool, (x) => x.v).sort((a, b) => a[0].slice(1) - b[0].slice(1)),
     heat = (label, get, more = {}) => ({
       label,
       cls: "heat",
       sort: (r) => rate(get(r)),
       tone: (r) => get(r),
-      html: (r) => heatHtml(get(r)),
+      html: (r) =>
+        r[0] === EVERY
+          ? heatHtml(get(r))
+          : dig(get(r), r[1], "against", `data-opp="${E(r[0])}"`, `Against ${r[0]}`),
       ...more,
-    }),
-    drill = (r, a, v) =>
-      a.length
-        ? `<button class="open" data-act="cell" data-opp="${E(r[0])}" data-v="${v}" title="Show these matches">${heatHtml(a)}</button>`
-        : heatHtml(a);
+    });
   return `${table({
     id: "matchups",
     label: "Win rates by opponent",
     cls: "grid",
     rows,
-    foot: ["All opponents", pool],
+    foot: [EVERY, pool],
     sort: { col: 1, asc: false },
     cols: [
       {
@@ -764,30 +899,21 @@ function matchups() {
         asc: true,
         sort: ([k]) => k,
         html: (r) =>
-          r[0] === "All opponents"
+          r[0] === EVERY
             ? r[0]
-            : `<button class="text" data-act="against" data-opp="${E(r[0])}" title="Show these matches">${E(r[0])}</button>`,
+            : `<button class="text" data-act="against" data-opp="${E(r[0])}" title="Show this matchup">${E(r[0])}</button>`,
       },
       matchCount,
       heat("Match wins", ([, a]) => a),
-      heat(KEY1, (r) => game1(of(r))),
-      heat(KEY2, (r) => postboard(of(r))),
-      heat("Post, play", (r) => onPlay(postboard(of(r)))),
-      heat("Post, draw", (r) => onDraw(postboard(of(r)))),
-      ...(builds.length > 1
-        ? builds.map(([v], i) => {
-            const get = ([, a]) => a.filter((x) => x.v === v);
-            return heat(`${v}<span class="sr"> match wins</span>`, get, {
-              cls: "heat" + (i ? "" : " split"),
-              html: (r) => (r[0] === "All opponents" ? heatHtml(get(r)) : drill(r, get(r), v)),
-            });
-          })
-        : []),
+      heat(KEY1, (r) => game1(of(r)), { cls: "heat split" }),
+      heat("Play", (r) => onPlay(game1(of(r)))),
+      heat("Draw", (r) => onDraw(game1(of(r)))),
+      heat(KEY2, (r) => postboard(of(r)), { cls: "heat split" }),
+      heat("Play", (r) => onPlay(postboard(of(r)))),
+      heat("Draw", (r) => onDraw(postboard(of(r)))),
     ],
   })}
-  <p class="note">Green is above even and red is below. The color gets stronger with more games, so a 1–0 stays pale.${
-    builds.length > 1 ? ` ${builds[0][0]} to ${builds.at(-1)[0]} are match wins with each build.` : ""
-  }</p>
+  <p class="note">Pick a cell to see that matchup. ${TINT}</p>
   <div class="block"><div class="head"><h2>How opponents are named</h2>${metaButton()}</div>
     <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>
     <p class="note">Pending means not compared yet. Unknown means too few cards were seen. Ambiguous means more than one deck fits. You can name any of them in a match review.</p></div>`;
@@ -803,6 +929,26 @@ const entries = (d) => Object.entries(d).sort((a, b) => b[1] - a[1] || a[0].loca
     }</ul></div>`,
   swap = (g) =>
     `<div class="swap">${swapList("Bring in", g.boardin)}${swapList("Take out", g.boardout)}</div>`;
+
+// The exact swaps tried in these postboard games, most promising first.
+function rankPlans(list) {
+  const plans = groups(list, (g) =>
+    JSON.stringify([g.boardin, g.boardout].map((z) => Object.entries(z).sort())),
+  ).map(([, b]) => ({
+    g: b[0],
+    b,
+    n: distinct(b.map((g) => g.x.id)).length,
+    score: (wins(b) + 2) / (b.length + 4),
+  }));
+  plans.sort((a, b) => b.score - a.score);
+  const best = plans.find((p) => p.n >= 3),
+    top = best || plans[0];
+  return { best, top, rest: plans.filter((p) => p !== top) };
+}
+const planHtml = (top, best) => `<section class="plan"><div class="head"><h2>${best ? "Suggested sideboard plan" : "Best sideboard plan so far"}</h2>
+    <span>${rateHtml(top.b)} in ${plural(top.n, "match", "matches")}</span></div>
+    ${best ? "" : `<p class="quiet">A suggestion needs three matches with the same plan.</p>`}
+    ${swap(top.g)}</section>`;
 
 function sideboard() {
   const seats = `<div class="segmented" role="group" aria-label="Seat">${[
@@ -821,7 +967,7 @@ function sideboard() {
     known = groups(
       post.filter((g) => !UNREAD.includes(g.x.arch)),
       (g) => g.x.arch,
-    ).flatMap(([, b]) => groups(b, (g) => JSON.stringify([g.x.arch, g.x.deck, g.x.v]))),
+    ),
     unread = post.length - known.reduce((n, [, b]) => n + b.length, 0),
     left = unread
       ? `<p class="note">${plural(unread, "game")} left out because the opponent's deck isn't known. Name it in a match review to include it.</p>`
@@ -835,32 +981,18 @@ function sideboard() {
   if (!known.some(([k]) => k === plan)) plan = known[0][0];
   const list = known.find(([k]) => k === plan)[1],
     { x } = list[0],
-    many = distinct(known.map(([, b]) => buildKey(b[0].x))).length > 1,
-    before = pool.filter((m) => m.arch === x.arch && buildKey(m) === buildKey(x)),
+    before = pool.filter((m) => m.arch === x.arch),
     first = game1(games(before)),
-    plans = groups(list, (g) =>
-      JSON.stringify([g.boardin, g.boardout].map((z) => Object.entries(z).sort())),
-    ).map(([, b]) => ({
-      g: b[0],
-      b,
-      n: distinct(b.map((g) => g.x.id)).length,
-      score: (wins(b) + 2) / (b.length + 4),
-    }));
-  plans.sort((a, b) => b.score - a.score);
-  const best = plans.find((p) => p.n >= 3),
-    top = best || plans[0],
-    rest = plans.filter((p) => p !== top);
+    { top, best, rest } = rankPlans(list);
   return `<div class="guide">
     <ul class="index" aria-label="Matchups">${known
       .map(
         ([k, b], i) =>
-          `<li><button id="plan-${i}" data-act="plan" data-plan="${E(k)}" aria-pressed="${k === plan}">${E(b[0].x.arch)}<span>${pct(b)}</span>${
-            many ? `<span>${b[0].x.v}</span>` : `<span>${plural(b.length, "game")}</span>`
-          }<span>${rec(b)}</span></button></li>`,
+          `<li><button id="plan-${i}" data-act="plan" data-plan="${E(k)}" aria-pressed="${k === plan}">${E(b[0].x.arch)}<span>${pct(b)}</span><span>${plural(b.length, "game")}</span><span>${rec(b)}</span></button></li>`,
       )
       .join("")}</ul>
     <div>
-      <div class="head"><div><h2>${E(x.arch)}</h2><span class="quiet">with ${x.v}</span></div>${seats}</div>
+      <div class="head"><h2>${E(x.arch)}</h2>${seats}</div>
       ${table({
         id: "guide-shift",
         label: "Game 1 and postboard results",
@@ -871,10 +1003,7 @@ function sideboard() {
           { ...rateCol(KEY2, () => list), sort: undefined },
         ],
       })}
-      <section class="plan"><div class="head"><h2>${best ? "Suggested plan" : "Best plan so far"}</h2>
-        <span>${rateHtml(top.b)} in ${plural(top.n, "match", "matches")}</span></div>
-        ${best ? "" : `<p class="quiet">A suggestion needs three matches with the same plan.</p>`}
-        ${swap(top.g)}</section>
+      ${planHtml(top, best)}
       ${
         rest.length
           ? `<div class="block"><h2>Other plans you've tried</h2>${table({
@@ -891,7 +1020,7 @@ function sideboard() {
           : ""
       }
       <details class="note"><summary>How plans are ranked</summary>
-        <p>A plan is the exact set of cards swapped since game 1, for one build. Plans rank by (wins + 2) ÷ (games + 4), so a short lucky run doesn't jump ahead. These are your results, not proof that a plan caused them.</p></details>
+        <p>A plan is the exact set of cards swapped since game 1, counted across every version of the deck. Plans rank by (wins + 2) ÷ (games + 4), so a short lucky run doesn't jump ahead. These are your results, not proof that a plan caused them.</p></details>
       ${left}
     </div></div>`;
 }
@@ -1008,7 +1137,7 @@ function settings() {
     section = (title, body, lead = "") =>
       `<section class="setting"><div><h2>${title}</h2>${lead ? `<p class="quiet">${lead}</p>` : ""}</div><div class="stack">${body}</div></section>`,
     what = [
-      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? " " + pick.version : ""),
+      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? ", " + version(pick.version).toLowerCase() : ""),
       pick.opp !== ALL.opp && "against " + E(pick.opp),
     ].filter(Boolean);
   return (
@@ -1220,7 +1349,7 @@ async function openMatch(i) {
     changes = current.changes || [];
   $("detail").innerHTML = `<header>
       <div><h2 id="dlgTitle">${result(x)}${UNREAD.includes(x.arch) ? ", opponent's deck " + E(x.arch.toLowerCase()) : " against " + E(x.arch)}</h2>
-        <span class="quiet">${build(x)}, ${when(x.date, true)}</span></div>
+        <span class="quiet">${E(x.deck)}, ${when(x.date, true)}</span></div>
       <button class="icon" data-act="close" aria-label="Close review" title="Close">${icon("close")}</button></header>
     <div class="body">
       ${
@@ -1247,8 +1376,8 @@ async function openMatch(i) {
       <p id="nameError" class="problem" role="alert"></p>
       <div id="game"></div>
       <details class="block"><summary>Deck list and how the opponent was named</summary><div class="evidence">
-        <div><h3>Main deck</h3>${deckList(current.main)}</div>
-        <div><h3>Sideboard</h3>${deckList(current.side)}</div>
+        <div><h3>Main deck</h3>${deckLines(current.main)}</div>
+        <div><h3>Sideboard</h3>${deckLines(current.side)}</div>
         <div><h3>Opponent's deck</h3><ul class="plain"><li>After game 1: ${E(x.first)}</li><li>After the match: ${E(x.arch)}</li></ul>${
           read?.scores?.length
             ? `<h3 style="margin-top:var(--s4)">Closest decks</h3><ul class="plain">${read.scores
@@ -1263,14 +1392,14 @@ async function openMatch(i) {
                 .join("")}</ul>`
             : ""
         }</div>
-        <div><h3>Match</h3><ul class="plain"><li>${E(x.event)}</li><li class="quiet small">${E(x.id)}</li></ul></div>
+        <div><h3>Match</h3><ul class="plain"><li>${E(x.event)}</li><li>Deck ${version(x.v).toLowerCase()}</li><li class="quiet small">${E(x.id)}</li></ul></div>
       </div></details>
     </div>`;
   if (!$("dlg").open) $("dlg").showModal();
   $("dlg").scrollTop = 0;
   showGame(0);
 }
-const deckList = (d) =>
+const deckLines = (d) =>
   `<ul class="decklist">${
     entries(d)
       .map(([k, v]) => `<li><b>${v}</b>${E(k)}</li>`)
@@ -1466,8 +1595,9 @@ const actions = {
     openDeck(el.dataset.deck);
     location.hash = "overview";
   },
-  half(el) {
-    half = el.dataset.half;
+  version(el) {
+    pick.version = pick.version === el.dataset.v ? ALL.version : el.dataset.v;
+    pick.opp = ALL.opp;
     render();
   },
   async copyDeck(el) {
@@ -1478,14 +1608,23 @@ const actions = {
     );
     note("Deck copied. In Arena, open Decks and choose Import.");
   },
-  cell(el) {
-    pick.opp = el.dataset.opp;
-    pick.version = el.dataset.v;
-    location.hash = "matches";
-  },
   against(el) {
     pick.opp = el.dataset.opp;
-    location.hash = "matches";
+    location.hash = "overview";
+  },
+  measure(el) {
+    measure = el.dataset.measure;
+    render();
+  },
+  dig(el) {
+    const { deck, opp } = el.dataset;
+    openDeck(deck);
+    if (opp !== EVERY) pick.opp = opp;
+    location.hash = opp === EVERY ? "matchups" : "overview";
+  },
+  digAll(el) {
+    arrive = { opp: el.dataset.opp };
+    location.hash = "all";
   },
   seat(el) {
     seat = el.dataset.seat;
@@ -1628,7 +1767,9 @@ document.addEventListener("submit", (e) => {
 function route() {
   const next = location.hash.slice(1);
   tab = next in TABS ? next : "decks";
-  if (tab === "decks" || tab === "all") pick = { ...ALL, author: pick.author };
+  if (tab in PAGES && tab !== "settings") pick = { ...ALL, author: pick.author };
+  if (arrive) pick = { ...pick, ...arrive };
+  arrive = null;
   limit = PAGE;
   render();
   scrollTo(0, 0);
