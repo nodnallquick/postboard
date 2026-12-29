@@ -77,12 +77,12 @@ jobs:
         run: |
           $files = 'dist/PostBoard-Setup.exe', 'dist/PostBoard.exe'
           $notes = @'
-          This release fixes PostBoard's downloads failing with "certificate has expired" on some PCs.
+          This release fixes failed update checks and the button over Arena.
 
-          - **What failed.** Update checks, and any card or deck download affected the same way. PostBoard could pick an expired certificate stored in Windows over the valid one a site sent.
-          - **What changed.** Windows now checks certificates for PostBoard, as it does for browsers. Sites with a bad certificate are still refused.
+          - **Update checks work again.** On some PCs, update checks failed with "certificate has expired", and card and deck downloads could too. PostBoard could pick an expired certificate stored in Windows over the valid one a site sent. Windows now checks certificates for PostBoard, as it does for browsers. Sites with a bad certificate are still refused.
+          - **The button over Arena opens your dashboard.** In 0.6.0 it could bring forward another browser tab with PostBoard in its title instead.
 
-          If your copy shows that error, it can't update itself. Download PostBoard-Setup.exe below and run it once.
+          If your copy shows the certificate error, it can't update itself. Download PostBoard-Setup.exe below and run it once.
 
           **To install or update:** run PostBoard-Setup.exe, or choose Update in PostBoard 0.4.0 or later. It closes a running PostBoard, updates it and starts it again. Your match history stays on this PC. Windows 10 or 11 x64. This build is unsigned, so Windows may show a warning. PostBoard.exe is the same app without an installer.
           '@
