@@ -1239,6 +1239,50 @@ tbody th.swaps {
 .sizes {
   max-width: 46rem;
 }
+/* Early turns: a band for the likely range, a dot for the rate so far, and a thin
+   mark for the overall rate it is compared with. */
+.range {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  white-space: nowrap;
+}
+.band {
+  position: relative;
+  width: 10rem;
+  height: 1rem;
+  background: linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat;
+}
+.band > * {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+}
+.band i {
+  height: 0.375rem;
+  border-radius: 1px;
+  background: var(--edge);
+}
+.band b {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-left: -0.25rem;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.band u {
+  width: 1px;
+  height: 100%;
+  background: var(--ink-2);
+}
+.sub {
+  padding-left: var(--s6);
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
 /* Settings and setup ---------------------------------------------------- */
 
 .thin {

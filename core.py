@@ -86,6 +86,30 @@ def nearest(main, index):
     return name if best >= 0.35 and best - second >= 0.05 else None
 
 
+def early(g):
+    """What each side did in its first turns, or None without a replay.
+
+    Turns are each player's own: my turn 2 is the second turn I take. A spell cast
+    on the other player's turn belongs to the turn its caster took last.
+    """
+    turns, last, cast, drew = [0, 0], 0, [], []
+    for f in g["frames"]:
+        if f["turn"] and f["turn"] != last:
+            last = f["turn"]
+            turns[f["active"] - 1] += 1
+        for action, name, owner in f["events"]:
+            if not last or owner not in (1, 2) or name[0] in "#?":
+                continue
+            k = turns[owner - 1]
+            own = f["active"] == owner
+            # "Through turn 4" ends with that turn.
+            if action == "CastSpell" and 1 <= k <= 4 and (own or k < 4):
+                cast.append([owner, k, own, name])
+            elif action == "Draw" and owner == 1 and k <= 8:
+                drew.append([max(k, 1), name])
+    return dict(turns=turns, cast=cast, drew=drew) if last else None
+
+
 def latest_database(folder):
     return max(
         (folder / "Downloads" / "Raw").glob("Raw_CardDatabase_*.mtga"),

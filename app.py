@@ -1,4 +1,4 @@
-from core import database, latest_database, decode, nearest, rank, window, parse, segments
+from core import database, latest_database, decode, early, nearest, rank, window, parse, segments
 from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone, date
@@ -248,6 +248,22 @@ def listing():
                 "select local,author,summary from views order by local desc,seat,mid"
             )
         ]
+
+
+early_cache = {}
+
+
+def early_turns():
+    """The first turns of every recorded game, read from replays once and kept."""
+    out = {}
+    with conn() as c:
+        for mid, seat, size in c.execute("select mid,seat,length(payload) from views").fetchall():
+            key = (mid, seat, size)
+            if key not in early_cache:
+                x, _, _ = fetch(c, mid, seat)
+                early_cache[key] = [early(g) for g in x["games"]]
+            out[f"{mid}/{seat}"] = early_cache[key]
+    return out
 
 
 def archetypes(rows):
@@ -635,6 +651,8 @@ def exported(ids, full):
 def api(path, q):
     if path == "cards":
         return card_details(q["names"])
+    if path == "early":
+        return early_turns()
     if path == "stop":
         threading.Thread(target=server.shutdown, daemon=True).start()
         return "Tracker stopped"
