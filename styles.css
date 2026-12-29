@@ -643,6 +643,72 @@ thead [aria-sort="ascending"] button::after {
   outline-offset: -2px;
 }
 
+/* The match matrix. Each chip is one match, newest first. */
+.grid th,
+.grid td {
+  padding: var(--s2) var(--s3);
+  border-right: 1px solid var(--rule);
+  vertical-align: top;
+}
+.grid th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: var(--z-sticky);
+  padding-left: 0;
+  background: var(--ground);
+}
+.grid th:last-child,
+.grid td:last-child {
+  border-right: 0;
+}
+.grid thead th {
+  vertical-align: bottom;
+}
+.grid .slot {
+  min-width: 14.5rem;
+  max-width: 24rem;
+  white-space: normal;
+}
+.grid thead .slot {
+  color: var(--ink);
+  font-weight: 500;
+}
+.tally {
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  font-weight: 400;
+}
+thead .tally {
+  float: right;
+  margin-left: var(--s3);
+}
+.cell {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr;
+}
+.cell .tally {
+  line-height: 1.75rem;
+}
+.chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 5rem);
+  gap: var(--s1);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding: 0 var(--s1);
+  border-color: var(--rule);
+}
+.chip.won {
+  background: var(--hover);
+  border-color: var(--edge);
+}
+.chip:hover {
+  border-color: var(--ink);
+}
+
 /* Data marks ------------------------------------------------------------ */
 
 .key::before,
@@ -1282,6 +1348,10 @@ dialog::backdrop {
   }
   .phases td:nth-child(2),
   .phases th:nth-child(2) {
+    display: none;
+  }
+
+  .grid .c-rate {
     display: none;
   }
 

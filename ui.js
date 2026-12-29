@@ -65,6 +65,7 @@ let state,
   seat = "Either",
   plan = "", // The matchup open under Sideboard.
   search = "",
+  layout = "matrix", // How Matches is drawn: matrix or list.
   limit = PAGE,
   sorts = {},
   pool = [],
@@ -322,10 +323,46 @@ function matchTable(id, rows, max) {
     id,
     label: "Matches",
     cls: "rows",
-    cols: id === "recent" ? cols.map((c) => ({ ...c, sort: undefined })) : cols,
+    cols,
     rows,
     max,
-    sort: id === "recent" ? undefined : { col: cols.length - 1, asc: false },
+    sort: { col: cols.length - 1, asc: false },
+  });
+}
+
+// Every match in its place: opponents down the side, your builds across the top.
+const CELL = 8; // The most matches drawn in one cell.
+function matchMatrix(id, list) {
+  const builds = groups(list, buildKey),
+    chip = (x) => {
+      const by = x.local ? "" : ", played by " + x.author,
+        text = `${result(x)}, ${when(x.date)}${by}`;
+      return `<button class="chip${x.win ? " won" : ""}" id="${id}-${x.id}" data-act="open" data-i="${x.i}" title="${E(text)}" aria-label="${E(`${x.arch}, ${text}`)}">${strip(x.games)}</button>`;
+    },
+    cell = (arch, a) =>
+      a.length
+        ? `<div class="cell"><span class="tally">${rec(a)}</span><div class="chips">${a.slice(0, CELL).map(chip).join("")}${
+            a.length > CELL
+              ? `<button class="text" data-act="cell" data-opp="${E(arch)}" data-i="${a[0].i}">${a.length - CELL} more</button>`
+              : ""
+          }</div></div>`
+        : '<span class="sr">No matches</span>';
+  return table({
+    id,
+    label: "Matches by opponent and build",
+    cls: "grid",
+    rows: groups(list, (x) => x.arch),
+    sort: { col: 1, asc: false },
+    cols: [
+      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => E(k) },
+      { label: "Matches", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length },
+      { ...rateCol("Match wins", ([, a]) => a), cls: "num c-rate" },
+      ...builds.map(([key, b]) => ({
+        label: `${build(b[0])}<span class="tally">${rec(b)}</span>`,
+        cls: "slot",
+        html: ([k, a]) => cell(k, a.filter((x) => buildKey(x) === key)),
+      })),
+    ],
   });
 }
 
@@ -501,7 +538,7 @@ function overview() {
         { label: "Last played", cls: "num", sort: ([, a]) => a[0].date, html: ([, a]) => day(a[0].date) },
       ],
     })}</div>
-    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`;
+    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches</a></div>${matchMatrix("recent", pool.slice(0, 15))}</div>`;
 }
 const matchCount = {
   label: "Matches",
@@ -511,8 +548,19 @@ const matchCount = {
 };
 
 function matches() {
+  const views = `<div class="head"><div class="segmented" role="group" aria-label="View">${[
+    ["matrix", "Matrix"],
+    ["list", "By date"],
+  ]
+    .map(
+      ([k, label]) =>
+        `<button id="view-${k}" data-act="layout" data-layout="${k}" aria-pressed="${layout === k}">${label}</button>`,
+    )
+    .join("")}</div></div>`;
+  if (layout === "matrix") return views + matchMatrix("matches", pool);
   return (
-    matchTable("matches", pool, limit) +
+    views +
+    matchTable("matchlist", pool, limit) +
     (pool.length > limit
       ? `<p class="note">Showing ${limit} of ${pool.length}. <button id="more" class="text" data-act="more">Show ${Math.min(PAGE, pool.length - limit)} more</button></p>`
       : "")
@@ -1232,6 +1280,17 @@ const actions = {
     render();
     $("f-scope")?.focus();
   },
+  layout(el) {
+    layout = el.dataset.layout;
+    render();
+  },
+  cell(el) {
+    const x = state.rows[+el.dataset.i];
+    pick = { ...pick, deck: x.deck, version: x.v, opp: el.dataset.opp };
+    layout = "list";
+    if (tab === "matches") render();
+    else location.hash = "matches";
+  },
   against(el) {
     pick.opp = el.dataset.opp;
     location.hash = "matches";
@@ -1384,7 +1443,8 @@ addEventListener("hashchange", route);
 $("dlg").onclose = () => {
   clearInterval(clock);
   // Renaming redraws the list, so find the row again rather than trust the browser.
-  $((tab === "overview" ? "recent-" : "matches-") + current.id)?.focus();
+  const place = tab === "overview" ? "recent-" : layout === "matrix" ? "matches-" : "matchlist-";
+  $(place + current.id)?.focus();
   if ($("toast").parentNode === $("dlg")) document.body.append($("toast"));
 };
 
