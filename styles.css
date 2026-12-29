@@ -996,27 +996,19 @@ tfoot td {
   border-top: 1px solid var(--rule);
 }
 
-.versions h4 {
-  margin: 0;
+.versions h3 {
   font-size: inherit;
 }
-.member {
-  margin-top: var(--s4);
-  border-top: 1px solid var(--edge);
-}
-.member header {
+.kin {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s2) var(--s6);
+  gap: 0 var(--s4);
   align-items: center;
-  padding: var(--s3) 0;
+  margin-top: var(--s1);
+  color: var(--ink-2);
 }
-.member h3 {
-  flex: 1 1 12rem;
-  overflow-wrap: anywhere;
-}
-.member .actions {
-  margin: 0;
+.lead-in {
+  margin-bottom: var(--s4);
 }
 
 /* Data marks ------------------------------------------------------------ */

@@ -41,6 +41,7 @@ async function api(path, body = {}) {
 
 const PAGES = {
     decks: "Decks",
+    archetypes: "Archetypes",
     matrix: "Matchup matrix",
     all: "All matches",
     settings: "Settings & sharing",
@@ -73,6 +74,8 @@ let state,
   seat = "Either",
   plan = "", // The matchup open under Sideboard.
   search = "",
+  by = "deck", // What pages group your matches by: "deck" or "archetype".
+  across = "deck", // The same choice for the matchup matrix.
   order = "recent", // How Decks is sorted.
   measure = "match", // What the matchup matrix counts.
   arrive = null, // Filters to apply when the next page opens.
@@ -117,12 +120,12 @@ function select() {
     ),
     versions = [
       ALL.version,
-      ...distinct(inDeck.flatMap((x) => [x.list, x.ver])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+      ...distinct(inDeck.map((x) => x.ver)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     ];
   if (pick.deck === ALL.deck || !versions.includes(pick.version))
     pick.version = ALL.version;
   const inBuild = inDeck.filter(
-      (x) => pick.version === ALL.version || x.list === pick.version || x.ver === pick.version,
+      (x) => pick.version === ALL.version || x.ver === pick.version,
     ),
     opps = [ALL.opp, ...distinct(inBuild.map((x) => x.arch)).sort()];
   if (!opps.includes(pick.opp)) pick.opp = ALL.opp;
@@ -141,7 +144,7 @@ const filtered = () =>
 let asking = false;
 async function loadCards() {
   const names = distinct(
-    groups(state.rows, (x) => x.deck).flatMap(([, a]) => {
+    groups(state.rows, (x) => x.list).flatMap(([, a]) => {
       const x = newest(a);
       return [...Object.keys(x.main), ...Object.keys(x.side)];
     }),
@@ -181,10 +184,10 @@ async function load(auto = false) {
   const versions = new Map();
   state.rows.forEach((x, i) => (x.i = i));
   for (const x of [...state.rows].sort((a, b) => a.date.localeCompare(b.date))) {
-    // Results are grouped by archetype. The list is the deck as saved in Arena.
+    // The deck as saved in Arena, and the archetype it plays as.
     x.title = x.deck;
     x.list = x.title + (x.local ? "" : ` (${x.author})`);
-    x.deck = x.own || x.title;
+    x.kind = x.own || x.title;
     if (!versions.has(x.list)) versions.set(x.list, []);
     const vs = versions.get(x.list),
       k = sig(x);
@@ -192,8 +195,14 @@ async function load(auto = false) {
     x.v = vs.indexOf(k) + 1;
     x.ver = `${x.list}, version ${x.v}`;
   }
+  group(by);
   render();
   loadCards();
+}
+// Every page reads x.deck, so the same views serve one deck or a whole archetype.
+function group(next) {
+  by = next;
+  for (const x of state?.rows || []) x.deck = by === "archetype" ? x.kind : x.list;
 }
 const newest = (a) => a.reduce((x, y) => (y.date > x.date ? y : x));
 
@@ -311,6 +320,10 @@ function table({ id, label, cols, rows, sort, foot, cls = "", max = Infinity }) 
     rows = [...rows].sort((a, b) => {
       const x = c.sort(a),
         y = c.sort(b);
+      // Opponents nobody could name aren't one matchup, so they come last.
+      const p = UNREAD.includes(a[0]),
+        q = UNREAD.includes(b[0]);
+      if (p !== q) return p - q;
       // Nothing recorded is not a zero, so it stays at the end either way.
       if (x === null || y === null) return (x === null) - (y === null);
       return flip * (typeof x === "string" ? x.localeCompare(y) : x - y);
@@ -354,7 +367,7 @@ function matchTable(id, rows, max) {
     { label: "Games", html: (x) => strip(x.games) },
     { label: "Result", sort: (x) => +x.win, html: (x) => `<span class="${x.win ? "good" : "bad"}">${result(x)}</span>` },
     ...(tab === "all"
-      ? [{ label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: (x) => E(x.deck) }]
+      ? [{ label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: (x) => E(x.deck) + (x.kind === x.list ? "" : `<span class="quiet">, ${E(x.kind)}</span>`) }]
       : []),
     ...(scope === "Personal"
       ? []
@@ -387,7 +400,7 @@ function matchTable(id, rows, max) {
 
 /* Views ----------------------------------------------------------------- */
 
-const views = { decks, matrix, all: matches, overview, matches, matchups, sideboard, hands, list: deckList };
+const views = { decks, archetypes: decks, matrix, all: matches, overview, matches, matchups, sideboard, hands, list: deckList };
 
 function render() {
   if (!state) return;
@@ -399,12 +412,12 @@ function render() {
     fresh = !state.config.player && !state.rows.length;
   // A deck view with no deck, such as an old bookmark, has nothing to show.
   if (tab in DECK && pick.deck === ALL.deck) {
-    tab = "decks";
-    history.replaceState(null, "", "#decks");
+    tab = by + "s";
+    history.replaceState(null, "", "#" + tab);
   }
   const inDeck = tab in DECK;
   document.title = (inDeck ? pick.deck + ", " : "") + TABS[tab] + " · PostBoard";
-  $("nav").innerHTML = links(PAGES, inDeck ? "decks" : tab);
+  $("nav").innerHTML = links(PAGES, inDeck ? by + "s" : tab);
   $("bar").innerHTML =
     inDeck || (fresh && tab === "decks")
       ? ""
@@ -479,14 +492,14 @@ function filterBar({ decks, versions, opps }) {
     clear = filtered() ? '<button class="text" data-act="clear">Clear filters</button>' : "";
   return `<div class="filters">${
     tab === "matrix"
-      ? who
-      : tab === "decks"
+      ? who + field("across", "Your", [["deck", "Decks"], ["archetype", "Archetypes"]], across)
+      : tab === "decks" || tab === "archetypes"
       ? who + field("order", "Sort by", Object.entries(ORDERS).map(([k, o]) => [k, o.label]), order)
       : tab === "all"
         ? who + field("deck", "Deck", decks, pick.deck) + against + clear
         : (pick.version === ALL.version
             ? ""
-            : field("version", "Only", versions, pick.version)) + against + clear
+            : field("version", "Only", versions.map((v) => [v, v === ALL.version ? v : "Version " + v.split(" ").at(-1)]), pick.version)) + against + clear
   }</div>`;
 }
 
@@ -548,31 +561,34 @@ const verdict = (a) =>
   a.length < THIN ? "" : rate(a) >= 0.55 ? " good" : rate(a) < 0.45 ? " bad" : "";
 
 function decks() {
-  const list = groups(pool, (x) => x.deck).sort((a, b) => ORDERS[order].by(b[1]) - ORDERS[order].by(a[1]));
+  return `${rows(groups(pool, (x) => x.deck))}${credit()}`;
+}
+
+// Decks or archetypes on shared columns, so they compare straight down the page.
+function rows(list, kind = by) {
   return `<div class="legend-row"><span>Recent matches</span><span class="ends">${KEY1}${KEY2}</span><span>Match wins</span></div>
-  <ul class="decks">${list
+  <ul class="decks">${[...list]
+    .sort((a, b) => ORDERS[order].by(b[1]) - ORDERS[order].by(a[1]))
     .map(([name, a], i) => {
       const x = newest(a),
         gs = games(a),
         cover = keyCards(x)[0];
       return `<li>
         <span class="cover">${cover ? `<img src="${art(cover)}" alt="" />` : ""}</span>
-        <div class="who"><h2><button class="open" id="deck-${i}" data-act="deck" data-deck="${E(name)}">${E(name)}</button></h2>
-          <p>${pips(x)}${made(a, name)}<span>Played ${ago(x.date)}</span></p></div>
+        <div class="who"><h2><button class="open" id="deck-${i}" data-act="deck" data-by="${kind}" data-deck="${E(name)}">${E(name)}</button></h2>
+          <p>${pips(x)}${kind === "archetype" ? made(a, name) : x.kind === name ? "" : `<span>${E(x.kind)}</span>`}<span>Played ${ago(x.date)}</span></p></div>
         ${form(a, 20)}
         <div class="trend">${shift(game1(gs), postboard(gs))}<span class="ends"><span>${pct(game1(gs))}</span><span>${pct(postboard(gs))}</span></span></div>
         <p class="verdict"><b class="${verdict(a)}">${pct(a)}</b><span>${rec(a)}</span></p></li>`;
     })
-    .join("")}</ul>${credit()}`;
+    .join("")}</ul>`;
 }
-// Which of the reader's decks an archetype is made of, when its name doesn't say.
+// How many decks an archetype combines, or which one.
 const made = (a, name) => {
   const lists = distinct(a.map((x) => x.list));
-  return lists.length > 1
-    ? `<span title="${E(lists.join("\n"))}">${lists.length} decks</span>`
-    : lists[0] === name
-      ? ""
-      : `<span>${E(lists[0])}</span>`;
+  return lists[0] === name && lists.length === 1
+    ? ""
+    : `<span>${lists.length > 1 ? lists.length + " decks" : E(lists[0])}</span>`;
 };
 // Wins stand above the line and losses hang below it, oldest first.
 const form = (a, n) => {
@@ -618,10 +634,16 @@ function deckView(options) {
     x = newest(mine),
     cover = keyCards(x)[0];
   return `<header class="banner">${cover ? `<img src="${art(cover)}" alt="" />` : ""}
-      <a class="back" href="#decks">${icon("prev")}Decks</a>
+      <a class="back" href="#${by}s">${icon("prev")}${TABS[by + "s"]}</a>
       <h1>${E(x.deck)}</h1>
-      <p>${pips(x)}${made(mine, x.deck)}<span>${count(mine)}, last played ${ago(x.date)}</span></p></header>
-    <div class="local"><nav aria-label="${E(x.deck)}">${links(DECK, tab)}</nav>${
+      <p>${pips(x)}${by === "archetype" ? made(mine, x.kind) : ""}<span>${count(mine)}, last played ${ago(x.date)}</span></p>
+      ${
+        by === "deck"
+          ? `<div class="kin">${x.kind === x.list ? "<span>No archetype matched</span>" : `<button class="text" data-act="deck" data-by="archetype" data-deck="${E(x.kind)}">All ${E(x.kind)} results</button>`}
+            <button class="text" id="archetype" data-act="archetype" data-i="${x.i}">Change archetype</button></div>`
+          : ""
+      }</header>
+    <div class="local"><nav aria-label="${E(x.deck)}">${links(by === "archetype" ? { ...DECK, list: "Decks" } : DECK, tab)}</nav>${
       tab === "list" ? "" : filterBar(options)
     }</div>
     ${tab === "list" ? deckList() : pool.length ? views[tab]() : noMatch()}`;
@@ -673,41 +695,35 @@ function changed(x, before) {
 }
 
 function deckList() {
-  const mine = deckRows(),
-    lists = groups(mine, (x) => x.list),
+  const mine = deckRows();
+  if (by === "archetype")
+    return `<p class="quiet lead-in">This page combines these decks. Open one to see its own results and list.</p>
+    ${rows(groups(mine, (x) => x.list), "deck")}${credit()}`;
+  const versions = groups(mine, (x) => x.ver).sort((a, b) => b[1][0].v - a[1][0].v),
     one = pick.version !== ALL.version,
-    x = newest(one ? mine.filter((y) => y.list === pick.version || y.ver === pick.version) : mine),
-    only = (key, id) =>
-      `<button id="${id}" data-act="version" data-v="${E(key)}" aria-pressed="${pick.version === key}">${pick.version === key ? "Show all" : "Show only this"}</button>`;
+    x = newest(one ? mine.filter((y) => y.ver === pick.version) : mine);
   return `<div class="paper"><div class="head"><h2>${
-      one ? E(pick.version) : lists.length > 1 ? "Latest list, " + E(x.list) : "Latest list"
+      one ? "Version " + x.v : versions.length > 1 ? "Latest list" : "Main deck and sideboard"
     }</h2><button data-act="copyDeck" data-i="${x.i}">Copy deck for Arena</button></div>
     <div class="sheet"><div class="main">${byKind(x.main)
       .map(([k, rows]) => sheet(k, rows))
       .join("")}</div>
       <div class="side-list">${Object.keys(x.side).length ? sheet("Sideboard", inCurve(x.side)) : ""}</div></div></div>
-    <div class="block"><h2>Decks counted as ${E(x.deck)}</h2>
-      <p class="quiet">Results combine every deck and version here unless you pick one.</p>
-      ${lists
-        .map(([name, a], n) => {
-          const versions = groups(a, (y) => y.ver).sort((p, q) => q[1][0].v - p[1][0].v);
-          return `<section class="member"><header><h3>${E(name)}</h3><p>${rateHtml(a)}</p>
-            <div class="actions"><button id="archetype-${n}" data-act="archetype" data-i="${a[0].i}">Change archetype</button>${
-              lists.length > 1 ? only(name, "list-" + n) : ""
-            }</div></header>
-          ${
-            versions.length > 1
-              ? `<ol class="versions">${versions
-                  .map(
-                    ([key, b], i) => `<li><div><h4>Version ${b[0].v}</h4><span class="quiet">From ${day(b.at(-1).date)}</span></div>
-          <div>${versions[i + 1] ? changed(b[0], versions[i + 1][1][0]) : '<p class="quiet">First recorded list</p>'}</div>
-          <p>${rateHtml(b)}</p>${only(key, `v-${n}-${b[0].v}`)}</li>`,
-                  )
-                  .join("")}</ol>`
-              : ""
-          }</section>`;
+    ${
+      versions.length > 1
+        ? `<div class="block"><h2>Versions</h2>
+      <p class="quiet">Results combine every version unless you pick one here.</p>
+      <ol class="versions">${versions
+        .map(([key, a], i) => {
+          const on = pick.version === key;
+          return `<li><div><h3>Version ${a[0].v}</h3><span class="quiet">From ${day(a.at(-1).date)}</span></div>
+          <div>${versions[i + 1] ? changed(a[0], versions[i + 1][1][0]) : '<p class="quiet">First recorded list</p>'}</div>
+          <p>${rateHtml(a)}</p>
+          <button id="v-${a[0].v}" data-act="version" data-v="${E(key)}" aria-pressed="${on}">${on ? "Show all versions" : "Show only this"}</button></li>`;
         })
-        .join("")}</div>${credit()}`;
+        .join("")}</ol></div>`
+        : ""
+    }${credit()}`;
 }
 
 function setup() {
@@ -795,7 +811,7 @@ function overview() {
         : `<div class="block"><div class="head"><h2>Most played matchups</h2><a href="#matchups">All matchups</a></div>${table({
       id: "top",
       label: "Most played matchups",
-      rows: groups(pool, (x) => x.arch).slice(0, 5),
+      rows: groups(pool.filter((x) => !UNREAD.includes(x.arch)), (x) => x.arch).slice(0, 5),
       cols: [
         { label: "Opponent", html: ([k]) => E(k) },
         { ...matchCount, sort: undefined },
@@ -805,7 +821,7 @@ function overview() {
         { ...rateCol(KEY2, (r) => postboard(of(r))), sort: undefined },
       ],
     })}</div>
-    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches with this deck</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`
+    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`
     }`;
 }
 const matchCount = {
@@ -863,14 +879,14 @@ function matrix() {
       ...(decks.length > 1
         ? [
             {
-              label: "All decks",
+              label: across === "deck" ? "All decks" : "All archetypes",
               cls: "heat",
               sort: (r) => rate(of(r[1])),
               tone: (r) => of(r[1]),
               html: (r) =>
                 r[0] === EVERY
                   ? heatHtml(of(r[1]))
-                  : dig(of(r[1]), r[1], "digAll", `data-opp="${E(r[0])}"`, `All decks against ${r[0]}`),
+                  : dig(of(r[1]), r[1], "digAll", `data-opp="${E(r[0])}"`, `Everything against ${r[0]}`),
             },
           ]
         : []),
@@ -1160,7 +1176,7 @@ function settings() {
     section = (title, body, lead = "") =>
       `<section class="setting"><div><h2>${title}</h2>${lead ? `<p class="quiet">${lead}</p>` : ""}</div><div class="stack">${body}</div></section>`,
     what = [
-      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? ", only " + E(pick.version) : ""),
+      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? ", only version " + pick.version.split(" ").at(-1) : ""),
       pick.opp !== ALL.opp && "against " + E(pick.opp),
     ].filter(Boolean);
   return (
@@ -1372,7 +1388,7 @@ async function openMatch(i) {
     changes = current.changes || [];
   $("detail").innerHTML = `<header>
       <div><h2 id="dlgTitle">${result(x)}${UNREAD.includes(x.arch) ? ", opponent's deck " + E(x.arch.toLowerCase()) : " against " + E(x.arch)}</h2>
-        <span class="quiet">${E(x.deck)}, ${when(x.date, true)}</span></div>
+        <span class="quiet">${E(x.list)}${x.kind === x.list ? "" : ", " + E(x.kind)}, ${when(x.date, true)}</span></div>
       <button class="icon" data-act="close" aria-label="Close review" title="Close">${icon("close")}</button></header>
     <div class="body">
       ${
@@ -1616,8 +1632,9 @@ const actions = {
     $(tab in DECK ? "f-opp" : "f-scope")?.focus();
   },
   deck(el) {
-    openDeck(el.dataset.deck);
-    location.hash = "overview";
+    openDeck(el.dataset.deck, el.dataset.by);
+    if (tab === "overview") route();
+    else location.hash = "overview";
   },
   async archetype(el) {
     const x = state.rows[+el.dataset.i],
@@ -1627,14 +1644,14 @@ const actions = {
       ]).sort();
     const ok = await ask({
       title: "Change archetype for " + E(x.list),
-      body: `<label class="field"><span>Archetype</span><input id="newName" list="names" maxlength="200" autocomplete="off" value="${E(x.deck)}" />
-        <small>Decks with the same archetype count together. Leave this empty to match the deck with MTGDecks.</small></label>${nameList(names)}`,
+      body: `<label class="field"><span>Archetype</span><input id="newName" list="names" maxlength="200" autocomplete="off" value="${E(x.kind)}" />
+        <small>Decks with the same archetype are combined under Archetypes. Leave this empty to match the deck with MTGDecks.</small></label>${nameList(names)}`,
       action: "Save archetype",
     });
     if (!ok) return;
     const saved = await api("archetype", { author: x.author, deck: x.title, name: $("newName").value });
-    openDeck(saved);
     await load();
+    $("archetype")?.focus();
     note(`${x.list} now counts as ${saved}`);
   },
   version(el) {
@@ -1712,6 +1729,7 @@ const changes = {
   filter(el) {
     const { key } = el.dataset;
     if (key === "scope") scope = el.value;
+    else if (key === "across") group((across = el.value));
     else if (key === "order") order = el.value;
     else pick[key] = el.value;
     if (key === "deck") pick.version = ALL.version;
@@ -1809,6 +1827,9 @@ document.addEventListener("submit", (e) => {
 function route() {
   const next = location.hash.slice(1);
   tab = next in TABS ? next : "decks";
+  if (tab === "matrix") group(across);
+  else if (tab === "archetypes") group("archetype");
+  else if (tab in PAGES && tab !== "settings") group("deck");
   if (tab in PAGES && tab !== "settings") pick = { ...ALL, author: pick.author };
   if (arrive) pick = { ...pick, ...arrive };
   arrive = null;
@@ -1826,14 +1847,15 @@ $("dlg").onclose = () => {
 
 // Remember the open deck across a reload.
 const DECK_KEY = "postboard-deck";
-function openDeck(name) {
+function openDeck(name, kind = by) {
+  group(kind);
   pick = { ...pick, deck: name, version: ALL.version, opp: ALL.opp };
   try {
-    sessionStorage.setItem(DECK_KEY, name);
+    sessionStorage.setItem(DECK_KEY, JSON.stringify([kind, name]));
   } catch {}
 }
 try {
-  pick.deck = sessionStorage.getItem(DECK_KEY) || ALL.deck;
+  [by, pick.deck] = JSON.parse(sessionStorage.getItem(DECK_KEY)) || [by, ALL.deck];
 } catch {}
 
 route();
