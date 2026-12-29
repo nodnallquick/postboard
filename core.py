@@ -1,6 +1,7 @@
 import json, re, hashlib, sqlite3, uuid, math
 from pathlib import Path
 from collections import Counter, defaultdict
+from contextlib import closing
 from datetime import datetime, timezone, timedelta, date
 
 
@@ -73,7 +74,8 @@ def latest_database(folder):
 
 
 def database(path):
-    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+    # Close it promptly: Windows can't replace a file that is still open.
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         return dict(
             db.execute(
                 "select GrpId,Loc from Cards join Localizations_enUS on LocId=TitleId"
