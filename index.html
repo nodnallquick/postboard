@@ -413,6 +413,28 @@
             "</button>",
         )
         .join("");
+      if (n === 0 && !state.config.player && !state.rows.length) {
+        $("filters").innerHTML = "";
+        $("view").innerHTML = `<article style="max-width:620px;margin:2rem auto;padding:2rem">
+          <h1>Set up Lantern</h1>
+          <p>Your matches stay on this computer unless you choose to share them.</p>
+          <h2>1. Turn on detailed logs</h2>
+          <p>In Arena, open Options ⚙ → Account and enable Detailed Logs (Plugin Support).</p>
+          <form onsubmit="event.preventDefault();configure()">
+          <h2>2. Tell Lantern who you are</h2>
+          <label> Arena display name (leave off #12345)<br>
+          <input id="player" required maxlength="200" placeholder="Your player name"></label>
+          <details ${state.detected ? "" : "open"}>
+            <summary>${state.detected ? "Arena found · Check or change folder" : "Choose your Arena folder"}</summary>
+            <p>Open the folder containing MTGA.exe in File Explorer. Click the address bar and paste the path below. On Steam, use Manage → Browse local files.</p>
+            <label>Arena folder<input id="folder" style="width:100%" value="${E(state.detected)}"></label>
+          </details>
+          <p><button type="submit">Start tracking</button></p>
+          </form>
+          <small>Already have a friend’s file? Open Settings & sharing to import it.</small>
+        </article>`;
+        return;
+      }
       let all = choose(state.rows, scope, author),
         d = ["All decks", ...distinct(all.map((x) => x.deck))];
       if (!d.includes(deck)) deck = d[0];
@@ -449,6 +471,13 @@
       let gs = games(pool),
         post = gs.filter((g) => g.n > 1),
         html = "<h1>" + tabs[n] + "</h1>";
+      if (n === 0 && state.config.player && !state.rows.length) {
+        $("view").innerHTML = `<article><h2>Waiting for your first match</h2>
+          <p>Finish a match as ${E(state.config.player)} with Detailed Logs enabled. Lantern checks every 30 seconds.</p>
+          <p>You can close this tab. Double-click Start.bat to reopen Lantern or start it after a restart.</p>
+          <button onclick="go(5)">Check settings</button></article>`;
+        return;
+      }
       if (n !== 5)
         html +=
           "<small>" +
@@ -641,7 +670,7 @@
         E(state.config.player) +
         '"></label><label>MTGA_Data folder<br><input id=folder style="width:100%" value="' +
         E(
-          state.config.folder ||
+          state.config.folder || state.detected ||
             "C:\\Program Files\\Wizards of the Coast\\MTGA\\MTGA_Data",
         ) +
         '"></label><button onclick="configure()">Save & watch</button> <button onclick="shutdown()">Stop tracker</button></article><article><h2>14-day averages</h2><p>Local files only. Place one Arena text list per archetype in <code>' +
@@ -661,12 +690,14 @@
       }
     }
     async function configure() {
+      const first = !state.config.player;
       note(
         await api("config", {
-          player: $("player").value,
+          player: $("player").value.trim().replace(/#\d+$/, ""),
           folder: $("folder").value,
         }),
       );
+      if (first) tab = 0;
       load();
     }
     async function syncNow() {
@@ -890,7 +921,7 @@
     dlg.onclose = () => clearInterval(clock);
     load();
     setInterval(() => {
-      if (!dlg.open && tab !== 5 && $("view")) load();
+      if (!dlg.open && tab !== 5 && !$("player") && $("view")) load();
     }, 30000);
   </script>
 </html>

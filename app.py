@@ -306,6 +306,18 @@ def watch():
         wake.clear()
 
 
+def find_arena():
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        if not os.getenv(variable):
+            continue
+        for location in ("Wizards of the Coast/MTGA", "Steam/steamapps/common/MTGA",
+                         "Epic Games/MagicTheGathering"):
+            folder = Path(os.environ[variable]) / location / "MTGA_Data"
+            if (folder / "Logs").is_dir():
+                return str(folder)
+    return ""
+
+
 def api(path, q):
     if path == "stop":
         threading.Thread(target=server.shutdown, daemon=True).start()
@@ -316,18 +328,21 @@ def api(path, q):
         return dict(
             rows=listing(),
             config=get("config", {}),
+            detected="" if get("config") else find_arena(),
             status=status,
             home=str(HOME),
             dates=dates,
         )
     if path == "config":
-        folder = Path(q["folder"])
-        require(
-            folder.is_absolute()
-            and not str(folder).startswith(("\\", "//"))
-            and folder.name.lower() == "mtga_data"
-            and (folder / "Logs").is_dir()
-        )
+        if not q["player"].strip():
+            raise ValueError("Enter your Arena display name first.")
+        folder = Path(q["folder"].strip().strip('"'))
+        if not folder.is_absolute() or str(folder).startswith(("\\", "//")):
+            raise ValueError("Paste the full path to your Arena folder from File Explorer.")
+        if folder.name.lower() != "mtga_data":
+            folder = folder / "MTGA_Data"
+        if not (folder / "Logs").is_dir():
+            raise ValueError("No Arena logs folder here. Open Arena, enable Detailed Logs and check the folder.")
         cfg = get("config", {})
         if cfg and cfg["player"].casefold() != q["player"].strip().casefold():
             raise ValueError("Use a separate LANTERN_HOME for a different player.")

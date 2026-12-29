@@ -1,5 +1,15 @@
 # Lantern Arena
 
+## Start on Windows 10 or 11 (64-bit x64)
+
+1. Download **[Lantern-Windows-x64.zip](https://github.com/nodnallquick/postboard/releases/latest/download/Lantern-Windows-x64.zip)**. Python is included.
+2. Right-click the ZIP and choose **Extract All**. Keep **Lantern Files** next to **Start.bat**.
+3. Double-click **Start.bat**. Lantern opens in your browser. Follow the setup prompts and finish a match.
+
+Closing the tab leaves tracking on. Double-click **Start.bat** to reopen it or start again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**. Your history stays in your Windows user folder under LanternArena. To update, stop Lantern and extract the new version into a fresh folder.
+
+## Running from source
+
 A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Untapped or MTGDecks requests are made.
 
 ## Run
