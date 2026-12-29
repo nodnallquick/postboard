@@ -78,6 +78,7 @@ jobs:
           PostBoard has a new design, and several new ways to see what is working.
 
           - **Decks and archetypes.** Pick a deck to see its matchups, sideboarding, early turns, hands and list. All versions of a deck count together. Archetypes shows the same for every deck of an archetype combined.
+          - **Formats stay separate.** Choose a format at the top, and every page counts only that one. Matches Arena doesn't label, such as direct challenges, are kept apart until you set their format. Opponents are only named for you in Standard.
           - **Matchup matrix.** Win rates for your archetypes or decks against every opponent. Pick a cell to look closer.
           - **Sideboard help.** A suggested plan for each opponent, how sure PostBoard is about each swap, and every plan you've tried.
           - **Early turns.** Mana spent by turn 4, results by what you cast on turns 1 to 3, and draw odds.

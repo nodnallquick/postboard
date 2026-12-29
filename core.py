@@ -12,6 +12,32 @@ def key(x):
 basics = set("forest plains island mountain swamp wastes".split())
 
 
+UNKNOWN = "Unknown format"
+FORMATS = ["Standard", "Alchemy", "Pioneer", "Historic", "Timeless", "Standard Brawl",
+           "Brawl", "Gladiator", "Pauper", "Artisan", "Limited"]
+
+
+def format_of(event):
+    """The format behind an Arena event name such as Traditional_Ladder.
+
+    Standard's own queues don't name it. Anything else that names no format, such as
+    a direct challenge or a special event, is unknown rather than assumed Standard.
+    """
+    e = event.casefold()
+    if re.search(r"draft|sealed|limited|cube|jump_?in", e):
+        return "Limited"
+    if "brawl" in e:
+        return "Standard Brawl" if "standard" in e or e == "play_brawl" else "Brawl"
+    for word, name in (("pauper", "Pauper"), ("artisan", "Artisan"), ("gladiator", "Gladiator"),
+                       ("timeless", "Timeless"), ("explorer", "Pioneer"), ("pioneer", "Pioneer"),
+                       ("alchemy", "Alchemy"), ("historic", "Historic"), ("standard", "Standard")):
+        if word in e:
+            return name
+    if re.fullmatch(r"(traditional_)?(ladder|play)|constructed_bestof[13]", e):
+        return "Standard"
+    return UNKNOWN
+
+
 def parse(text):
     main = Counter()
     side = Counter()

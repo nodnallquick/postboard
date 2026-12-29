@@ -71,6 +71,7 @@ let state,
   shown = "", // What the current view was drawn from, to skip idle redraws.
   tab = "decks",
   scope = "Personal",
+  format = "", // Every page counts one format at a time. There is no way to mix them.
   pick = { ...ALL },
   seat = "Either",
   plan = "", // The matchup open under Sideboard.
@@ -95,7 +96,10 @@ const sig = (x) =>
   JSON.stringify([x.main, x.side].map((d) => Object.entries(d).sort()));
 
 // One observation per match, chosen before any other filter.
-function choose(rows, scope, author) {
+const choose = (rows, scope, author) =>
+  seen(rows, scope, author).filter((x) => x.format === format);
+// Every match in scope once, whatever its format.
+function seen(rows, scope, author) {
   const picked = new Map();
   for (const x of rows) {
     if (
@@ -117,7 +121,21 @@ function choose(rows, scope, author) {
 
 // Pages that already set every opponent side by side, so one can't be filtered to.
 const EVERYONE = ["matchups", "sideboard", "list"];
+const UNKNOWN = "Unknown format";
+// Starts on the format played last, and leaves a format that has no matches here.
+function pickFormat() {
+  const all = groups(seen(state.rows, scope, pick.author), (x) => x.format).sort(
+      (a, b) => (a[0] === UNKNOWN) - (b[0] === UNKNOWN),
+    );
+  if (all.length && !all.some(([f]) => f === format))
+    format = newest((all[0][0] === UNKNOWN ? all : all.filter(([f]) => f !== UNKNOWN)).flatMap(([, a]) => a)).format;
+  $("format").hidden = !all.length;
+  $("f-format").innerHTML = all
+    .map(([f, a]) => `<option value="${E(f)}"${f === format ? " selected" : ""}>${E(f)} (${a.length.toLocaleString()})</option>`)
+    .join("");
+}
 function select() {
+  pickFormat();
   const all = choose(state.rows, scope, pick.author),
     decks = [ALL.deck, ...distinct(all.map((x) => x.deck))];
   if (!decks.includes(pick.deck)) pick.deck = ALL.deck;
@@ -681,6 +699,11 @@ function render() {
             : pool.length
               ? views[tab]()
               : noMatch();
+  if (format === UNKNOWN && pool.length && tab !== "settings")
+    $("view").insertAdjacentHTML(
+      inDeck ? "beforeend" : "afterbegin",
+      '<p class="note">Arena\'s logs don\'t say which format these matches were, so they are kept out of every other format. Open a match to set it.</p>',
+    );
   for (const b of $("view").querySelectorAll(".scroll")) [b.scrollLeft, b.scrollTop] = places[label(b)] || [0, 0];
   // On narrow windows tabs scroll sideways, so keep the current one in view.
   for (const strip of document.querySelectorAll("nav")) {
@@ -708,7 +731,7 @@ const links = (tabs, now) =>
           `<a id="nav-${k}" href="#${k}"${k === now ? ' aria-current="page"' : ""}>${E(label)}</a>`,
       )
       .join(""),
-  count = (a) => `${plural(a.length, "match", "matches")}, ${plural(games(a).length, "game")}`;
+  count = (a) => `${format === UNKNOWN ? plural(a.length, "match", "matches") : plural(a.length, `${format} match`, `${format} matches`)}, ${plural(games(a).length, "game")}`;
 
 // A table wider than its window needs to be scrollable from the keyboard.
 function reach() {
@@ -1264,8 +1287,12 @@ function matchups() {
     ],
   })}
   <p class="note">Pick a cell to see that matchup. ${TINT}</p>
-  <div class="block"><div class="head"><h2>How opponents are named</h2>${metaButton()}</div>
-    <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>
+  <div class="block"><div class="head"><h2>How opponents are named</h2>${format === "Standard" ? metaButton() : ""}</div>
+    ${
+      format === "Standard"
+        ? `<p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>`
+        : `<p class="quiet">Only Standard opponents are named for you. ${format === UNKNOWN ? "These" : `${E(format)} opponents`} stay Pending until you name them.</p>`
+    }
     <p class="note">Pending means not compared yet. Unknown means too few cards were seen. Ambiguous means more than one deck fits. You can name any of them in a match review.</p></div>`;
 }
 
@@ -2468,7 +2495,7 @@ async function openMatch(i) {
     changes = current.changes || [];
   $("detail").innerHTML = `<header>
       <div><h2 id="dlgTitle">${result(x)}${UNREAD.includes(x.arch) ? ", opponent's deck " + E(x.arch.toLowerCase()) : " against " + foeLink(x.arch, x.deck)}</h2>
-        <span class="quiet">${deckLink(x.list)}${x.kind === x.list ? "" : ", " + deckLink(x.kind, "archetype")}, ${when(x.date, true)}</span></div>
+        <span class="quiet">${deckLink(x.list)}${x.kind === x.list ? "" : ", " + deckLink(x.kind, "archetype")}, ${E(x.format)}, ${when(x.date, true)}</span></div>
       <button class="icon" data-act="close" aria-label="Close review" title="Close">${icon("close")}</button></header>
     <div class="body">
       ${
@@ -2491,7 +2518,7 @@ async function openMatch(i) {
         .join("")}</div>
         <div class="actions">${
           x.arch === "Pending" ? '<button data-act="assign">Name from saved decks</button>' : ""
-        }<button id="rename" data-act="rename">Change opponent's deck</button></div></div>
+        }<button id="rename" data-act="rename">Change opponent's deck</button><button id="reformat" data-act="reformat">${x.format === UNKNOWN ? "Set the format" : "Change format"}</button></div></div>
       <p id="nameError" class="problem" role="alert"></p>
       <div id="game"></div>
       <details class="block"><summary>Deck list and how the opponent was named</summary><div class="evidence">
@@ -2511,7 +2538,7 @@ async function openMatch(i) {
                 .join("")}</ul>`
             : ""
         }</div>
-        <div><h3>Match</h3><ul class="plain"><li>${E(x.event)}</li><li>Deck: ${E(x.ver)}</li><li class="quiet small">${E(x.id)}</li></ul></div>
+        <div><h3>Match</h3><ul class="plain"><li>Event: ${E(x.event)}</li><li>Deck: ${E(x.ver)}</li><li class="quiet small">${E(x.id)}</li></ul></div>
       </div></details>
     </div>`;
   if (!$("dlg").open) $("dlg").showModal();
@@ -2529,12 +2556,12 @@ const nameList = (names) =>
   `<datalist id="names">${names.map((n) => `<option value="${E(n)}"></option>`).join("")}</datalist>`;
 
 async function rename(assign) {
-  const x = current;
+  const x = state.rows.find((y) => y.id === current.id && y.seat === current.seat);
   let name = "";
   if (!assign) {
     const names = distinct([
-      ...state.meta.names,
-      ...state.rows.map((y) => y.arch).filter((a) => !UNREAD.includes(a)),
+      ...(x.format === "Standard" ? state.meta.names : []),
+      ...state.rows.filter((y) => y.format === x.format).map((y) => y.arch).filter((a) => !UNREAD.includes(a)),
     ]).sort();
     const ok = await ask({
       title: "Change opponent's deck",
@@ -2549,6 +2576,33 @@ async function rename(assign) {
   await openMatch(state.rows.findIndex((y) => y.id === x.id && y.seat === x.seat));
   $("rename").focus();
   note("Opponent's deck saved as " + saved);
+}
+
+async function reformat() {
+  const x = state.rows.find((y) => y.id === current.id && y.seat === current.seat),
+    // The same rule as format_key() in app.py.
+    alone = /^(direct|unknown$)/i.test(x.event),
+    same = distinct(state.rows.filter((y) => y.event === x.event).map((y) => y.id));
+  const ok = await ask({
+    title: "Which format was this?",
+    body: `<label class="field"><span>Format</span><select id="newFormat">${x.format === UNKNOWN ? '<option value="">Choose a format</option>' : ""}${state.formats
+      .map((f) => `<option${f === x.format ? " selected" : ""}>${f}</option>`)
+      .join("")}</select>
+      <small>${
+        alone
+          ? "This changes only this match, because Arena doesn't say which format a direct challenge used."
+          : `This changes every match from the same Arena event, ${E(x.event)}${same.length > 1 ? `: ${same.length.toLocaleString()} matches` : ""}.`
+      }</small></label>`,
+    action: "Save format",
+  });
+  const name = $("newFormat").value;
+  if (!ok || !name || name === x.format) return;
+  await api("format", { name, id: x.id, seat: x.seat });
+  showFormat(name);
+  await load();
+  await openMatch(state.rows.findIndex((y) => y.id === x.id && y.seat === x.seat));
+  $("reformat").focus();
+  note("Format saved as " + name);
 }
 
 /* Replay ---------------------------------------------------------------- */
@@ -2865,6 +2919,7 @@ const actions = {
   close: () => $("dlg").close(),
   game: (el) => showGame(+el.dataset.n),
   rename: () => rename(false),
+  reformat,
   assign: () => rename(true),
   installUpdate,
   async unshare(el) {
@@ -2907,8 +2962,8 @@ const actions = {
   async archetype(el) {
     const x = state.rows[+el.dataset.i],
       names = distinct([
-        ...state.meta.names,
-        ...state.rows.flatMap((y) => [y.arch, y.own]).filter((a) => a && !UNREAD.includes(a)),
+        ...(x.format === "Standard" ? state.meta.names : []),
+        ...state.rows.filter((y) => y.format === x.format).flatMap((y) => [y.arch, y.own]).filter((a) => a && !UNREAD.includes(a)),
       ]).sort();
     const ok = await ask({
       title: "Change archetype for " + E(x.list),
@@ -3017,6 +3072,7 @@ const changes = {
   filter(el) {
     const { key } = el.dataset;
     if (key === "scope") scope = el.value;
+    else if (key === "format") showFormat(el.value);
     else if (key === "across") group((across = el.value));
     else if (key === "order") order = el.value;
     else pick[key] = el.value;
@@ -3157,6 +3213,16 @@ function go(page) {
   if (location.hash === "#" + page) route();
   else location.hash = page;
 }
+const FORMAT_KEY = "postboard-format";
+function showFormat(f) {
+  format = f;
+  try {
+    sessionStorage.setItem(FORMAT_KEY, f);
+  } catch {}
+}
+try {
+  format = sessionStorage.getItem(FORMAT_KEY) || "";
+} catch {}
 function openDeck(name, kind = by) {
   if ($("dlg").open) $("dlg").close();
   group(kind);

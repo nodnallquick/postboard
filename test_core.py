@@ -2,6 +2,7 @@
 import json, os, tempfile, unittest, uuid
 from pathlib import Path
 
+import core
 from core import decode, early, segments
 from test_app import app  # test_app points LANTERN_HOME at a temporary folder first
 
@@ -181,6 +182,17 @@ class Basics(LogTests):
         self.assertEqual(game["seen"], ["Goblin"])
         self.assertIn(["PlayLand", "Goblin", 2],
                       [e for f in game["frames"] for e in f["events"]])
+
+    def test_format_comes_from_the_event(self):
+        for event, name in {
+            "Ladder": "Standard", "Traditional_Play": "Standard", "Constructed_BestOf3": "Standard",
+            "Traditional_Historic_Ladder": "Historic", "Explorer_Play": "Pioneer",
+            "Timeless_Ladder": "Timeless", "Alchemy_Play": "Alchemy",
+            "Play_Brawl": "Standard Brawl", "Play_Brawl_Historic": "Brawl",
+            "PremierDraft_ABC_20260101": "Limited", "DirectGameLimited": "Limited",
+            "DirectGame": core.UNKNOWN, "Festival_2026": core.UNKNOWN,
+        }.items():
+            self.assertEqual(core.format_of(event), name, event)
 
     def test_early_turns_are_each_players_own(self):
         frame = lambda turn, active, *events: dict(turn=turn, active=active, events=list(events))

@@ -1,4 +1,5 @@
-from core import database, latest_database, decode, early, nearest, rank, window, parse, segments
+from core import (FORMATS, database, latest_database, decode, early, format_of, nearest, rank,
+                  window, parse, segments)
 from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone, date
@@ -9,7 +10,7 @@ import mtgdecks
 import share
 import updates
 import startup
-import http.server, os, threading, time, webbrowser, secrets, zlib, sys
+import http.server, os, re, threading, time, webbrowser, secrets, zlib, sys
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("LANTERN_HOME", Path.home() / "LanternArena")).resolve()
@@ -133,14 +134,22 @@ def validate(x):
                 require(owner in (0, 1, 2))
 
 
+def format_key(x):
+    """What a format set by hand applies to: the event, or one match if events say little."""
+    return x["id"] if re.match("direct|unknown$", x["event"], re.I) else x["event"]
+
+
+def formats(c):
+    row = c.execute("select v from settings where k='formats'").fetchone()
+    chosen = json.loads(row[0]) if row else {}
+    return lambda x: chosen.get(format_key(x)) or format_of(x["event"])
+
+
 def averages(c, x):
     """The archetype averages that apply to a match, and where they are from."""
     day = x["date"][:10]
-    event = x["event"].casefold()
-    excluded = ("historic", "alchemy", "draft", "sealed", "brawl", "timeless",
-                "explorer", "pioneer", "modern", "limited")
     cached = c.execute("select v from settings where k='standard'").fetchone()
-    if cached and not any(word in event for word in excluded):
+    if cached and formats(c)(x) == "Standard":
         data = json.loads(cached[0])
         idx = data["decks"]
         return idx, "MTGDecks · Standard · Last month · fetched " + data["day"]
@@ -242,12 +251,16 @@ def ingest(rows, local, author):
 
 def listing():
     with conn() as c:
-        return [
+        rows = [
             dict(json.loads(body), local=bool(own), author=a)
             for own, a, body in c.execute(
                 "select local,author,summary from views order by local desc,seat,mid"
             )
         ]
+        played = formats(c)
+    for x in rows:
+        x["format"] = played(x)
+    return rows
 
 
 early_cache = {}
@@ -276,7 +289,7 @@ def archetypes(rows):
     learned, last, ids = {}, {}, {}
     with conn() as c:
         for x in sorted(rows, key=lambda x: x["date"], reverse=True):
-            deck = (x["author"], x["deck"])
+            deck = (x["author"], x["deck"], x["format"])
             cards_in = json.dumps(sorted(x["main"].items()))
             if cards_in not in ids:
                 ident = ids[cards_in] = hashlib.sha256(cards_in.encode()).hexdigest()[:20]
@@ -291,7 +304,7 @@ def archetypes(rows):
     if learned:
         put("lists", get("lists", {}) | learned)
     for x in rows:
-        deck = (x["author"], x["deck"])
+        deck = (x["author"], x["deck"], x["format"])
         ident = ids[json.dumps(sorted(x["main"].items()))]
         # A list too unusual to match follows the deck's other lists.
         x["own"] = (chosen.get(deck[0], {}).get(deck[1])
@@ -672,7 +685,7 @@ def api(path, q):
         with conn() as c:
             dates = [a for (a,) in c.execute("select day from snapshots")]
         return dict(
-            rows=archetypes(listing()), meta=meta,
+            rows=archetypes(listing()), meta=meta, formats=FORMATS,
             config=get("config", {}),
             detected="" if get("config") else find_arena(),
             status=status,
@@ -758,6 +771,15 @@ def api(path, q):
         x, own, a = fetch(c, q["id"], q["seat"])
         if path == "match":
             return x
+        if path == "format":
+            require(q["name"] in FORMATS)
+            row = c.execute("select v from settings where k='formats'").fetchone()
+            chosen = json.loads(row[0]) if row else {}
+            chosen[format_key(x)] = q["name"]
+            c.execute("insert or replace into settings values('formats',?)", (json.dumps(chosen),))
+            # Opponents left unnamed can be compared once their format is known.
+            backfill(c)
+            return q["name"]
         if path == "correct":
             new = label(q["name"])
             x.setdefault("changes", []).append(
