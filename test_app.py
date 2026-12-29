@@ -466,6 +466,101 @@ class StartupTests(unittest.TestCase):
             browser.assert_not_called()
 
 
+class ShareTests(unittest.TestCase):
+    """Two players' copies are two data folders sharing one synced folder."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        for name in ("a", "b", "group", "other"):
+            (Path(self.dir.name) / name).mkdir()
+        self.schema = "\n".join(r[0] + ";" for r in self.read_schema())
+        for who in ("a", "b"):
+            with contextlib.closing(sqlite3.connect(self.at(who) / "matches.sqlite")) as c:
+                c.executescript(self.schema)
+
+    def read_schema(self):
+        with app.conn() as c:
+            return c.execute("select sql from sqlite_master where sql is not null").fetchall()
+
+    def at(self, name):
+        return Path(self.dir.name) / name
+
+    @contextlib.contextmanager
+    def player(self, who):
+        fresh = dict(HOME=self.at(who), share_seen={}, share_wrote={}, share_state={})
+        with patch.multiple(app, **fresh):
+            yield
+
+    def join(self, name, folder="group", full=False):
+        return app.api("share", dict(name=name, folder=str(self.at(folder)), full=full))
+
+    def test_matches_reach_the_group_and_only_the_group(self):
+        ours, theirs = sample(), sample()
+        with self.player("a"):
+            app.ingest([ours], True, "You")
+            self.assertEqual(self.join("Ann")["groups"][0]["people"], [])
+            self.join("Ann", "other")
+        with self.player("b"):
+            app.ingest([theirs, opposite(ours)], True, "You")
+            self.assertEqual(self.join("Bob")["groups"][0]["people"], ["Ann"])
+            got = {(x["id"], x["seat"]): x["author"] for x in app.listing()}
+            self.assertEqual(got[ours["id"], 1], "Ann")
+            self.assertEqual(len(got), 3)
+        with self.player("a"):
+            app.share_now()
+            self.assertEqual({x["author"] for x in app.listing()}, {"You", "Bob"})
+        # Only my own seat goes out, never a friend's matches.
+        for p in self.at("other").iterdir():
+            self.assertEqual([x["id"] for x in app.share.read(p)["matches"]], [ours["id"]])
+
+    def test_hands_stay_out_until_included(self):
+        x = sample()
+        x["games"][0]["frames"] = [dict(turn=1, active=1, life=[20, 20], hand=["Island"], foe=7,
+                                        board=[[], []], stack=[], events=[], ms=0)]
+        with self.player("a"):
+            app.ingest([x], True, "You")
+            self.join("Ann")
+        with self.player("b"):
+            self.join("Bob")
+            self.assertEqual(app.api("match", x)["games"][0]["kept"], [])
+        with self.player("a"):
+            self.join("Ann", full=True)
+        with self.player("b"):
+            app.share_now()
+            self.assertEqual(app.api("match", x)["games"][0]["kept"], ["Island"])
+
+    def test_bad_files_do_not_block_good_ones(self):
+        good, bad = sample(), dict(sample(), main={"Island": "<b>"})
+        app.share.write(self.at("group"), "Ann", "a" * 12, dict(
+            version=1, name="Ann", full=False, matches=[bad, "junk", good]))
+        (self.at("group") / f"PostBoard-Cy-{'c' * 12}.postboard").write_bytes(b"half a file")
+        app.share.write(self.at("group"), "Ann", "d" * 12, dict(
+            version=1, name="Ann", full=False, matches=[sample()]))
+        with self.player("b"):
+            group, = self.join("Bob")["groups"]
+            self.assertEqual(group["people"], ["Ann", "Ann 2"])
+            self.assertIn("can't be read yet", group["problem"])
+            self.assertEqual(len(app.listing()), 2)
+
+    def test_leaving_removes_my_file_and_offline_folders_wait(self):
+        with self.player("a"):
+            app.ingest([sample()], True, "You")
+            self.join("Ann")
+            self.join("Annie")
+            self.assertEqual(len(list(self.at("group").iterdir())), 1)
+            self.at("group").rename(self.at("away"))
+            app.share_now()
+            self.assertIn("can't open", app.share_view()["groups"][0]["problem"])
+            self.at("away").rename(self.at("group"))
+            app.share_now()
+            self.assertEqual(app.share_view()["groups"][0]["problem"], "")
+            self.assertTrue(app.api("unshare", dict(folder=str(self.at("group"))))["removed"])
+            self.assertEqual(list(self.at("group").iterdir()), [])
+            with self.assertRaises(ValueError):
+                app.api("share", dict(name="Ann", folder="relative", full=False))
+
+
 class CardTests(unittest.TestCase):
     CARD = dict(name="Made Up // Other Half", colors=["U"], mana_cost="{1}{U} // {2}",
                 cmc=2.0, type_line="Creature", rarity="rare", artist="Someone",

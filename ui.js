@@ -1206,6 +1206,11 @@ function settings() {
       "One Arena account per PostBoard folder.",
     ) +
     section(
+      "Share with a group",
+      groupsHtml(state.share),
+      "Everyone picks the same synced folder, and new matches show up for the whole group.",
+    ) +
+    section(
       "Import a friend's matches",
       `<form class="stack" style="width:100%" data-submit="receive">
         <label class="field"><span>Friend's name</span><input id="alias" required maxlength="200" autocomplete="off" />
@@ -1249,6 +1254,37 @@ function settings() {
     )
   );
 }
+
+// Folders stay the reader's own: PostBoard only reads and writes files in them.
+const groupsHtml = (s) => `${
+  s.groups.length
+    ? `<ul class="groups">${s.groups
+        .map(
+          (g, i) => `<li><div><h3>${E(g.folder.split(/[\\/]/).filter(Boolean).at(-1))}</h3>
+            <p class="quiet small path">${E(g.folder)}</p>
+            ${
+              g.problem
+                ? `<p class="problem">${E(g.problem)}</p>`
+                : `<p>${g.people.length ? "Sharing with " + E(g.people.join(", ")) : "Nobody else has shared here yet"}${g.at ? `<span class="quiet">, checked ${ago(new Date(g.at * 1000).toISOString())}</span>` : ""}</p>`
+            }</div>
+            <button data-act="unshare" data-i="${i}">Leave…</button></li>`,
+        )
+        .join("")}</ul>`
+    : ""
+}<form class="stack" style="width:100%" data-submit="share">
+    <label class="field"><span>Your name</span><input id="shareName" required maxlength="200" autocomplete="off" value="${E(s.name || state.config.player || "")}" />
+      <small>Friends see your matches under this name.</small></label>
+    <label class="field"><span>${s.groups.length ? "Add another group's folder" : "Shared folder"}</span><input id="shareFolder"${s.groups.length ? "" : " required"} autocomplete="off" spellcheck="false" placeholder="G:\\My Drive\\PostBoard" /></label>
+    <label class="check"><input id="shareFull" type="checkbox"${s.full ? " checked" : ""} /> Include my opening hands and replays</label>
+    <p class="quiet small">Anyone who can open the folder can see your deck lists, results, sideboarding and the cards opponents showed.</p>
+    <p id="shareError" class="problem" role="alert"></p>
+    <button>${s.groups.length ? "Save sharing settings" : "Start sharing"}</button></form>
+  <details><summary>Set up a folder in Google Drive</summary><ol class="how">
+    <li>One person makes a folder in Google Drive and shares it with the group as Editors.</li>
+    <li>Everyone else opens it on drive.google.com and chooses Organize, then Add shortcut, then My Drive.</li>
+    <li>Everyone installs <a href="https://www.google.com/drive/download/" target="_blank" rel="noreferrer">Google Drive for desktop</a> and signs in.</li>
+    <li>Open the folder in File Explorer, copy the path from the address bar, and paste it above.</li>
+  </ol><p>OneDrive, Dropbox and network folders work the same way. Use a separate folder for each group.</p></details>`;
 
 async function pollMeta() {
   if (updating || !state || !$("metaStatus")) return;
@@ -1792,6 +1828,19 @@ const actions = {
   rename: () => rename(false),
   assign: () => rename(true),
   installUpdate,
+  async unshare(el) {
+    const g = state.share.groups[+el.dataset.i];
+    const ok = await ask({
+      title: "Leave this group?",
+      body: "<p>PostBoard removes your matches from the folder and stops reading it. Friends keep the matches they already have, and you keep theirs.</p>",
+      action: "Leave group",
+      danger: true,
+    });
+    if (!ok) return;
+    const r = await api("unshare", { folder: g.folder });
+    await load();
+    note(r.removed ? "You left the group" : "You left the group, but the folder couldn't be opened. Delete your PostBoard file from it yourself.");
+  },
   exportAll: () => send(state.rows),
   exportSome: () => send(pool),
   sort(el) {
@@ -1953,6 +2002,19 @@ const submits = {
       const message = await api("sync", { day: $("day").value });
       await load();
       note(message);
+    },
+  ],
+  share: [
+    "shareError",
+    async () => {
+      const before = state.share.groups.length;
+      state.share = await api("share", {
+        name: $("shareName").value,
+        folder: $("shareFolder").value,
+        full: $("shareFull").checked,
+      });
+      await load();
+      note(state.share.groups.length > before ? "Sharing with this group" : "Sharing settings saved");
     },
   ],
   receive: [

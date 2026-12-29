@@ -1306,6 +1306,31 @@ tbody th.swaps {
   margin-bottom: var(--s2);
 }
 
+.groups {
+  width: 100%;
+}
+.groups li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2) var(--s4);
+  align-items: center;
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--rule);
+}
+.groups li:first-child {
+  padding-top: 0;
+}
+.groups h3 + .path {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+.how {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s3) 0;
+  padding-left: 1.25rem;
+}
+
 /* Dialogs --------------------------------------------------------------- */
 
 dialog {

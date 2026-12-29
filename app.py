@@ -6,6 +6,7 @@ from pathlib import Path
 import hashlib, sqlite3, json, uuid
 import cards
 import mtgdecks
+import share
 import updates
 import startup
 import http.server, os, threading, time, webbrowser, secrets, zlib, sys
@@ -119,6 +120,8 @@ def validate(x):
                 and len(f["life"]) == 2
                 and len(f["board"]) == 2
                 and type(f["events"]) == list
+                and type(f["foe"]) == int
+                and all(type(n) == int for n in f["life"])
             )
             for a in f.get("tapped", []):
                 require(type(a) == list and len(a) <= 1000 and all(type(i) == int for i in a))
@@ -402,6 +405,99 @@ def start_refresh(manual=False):
         raise
 
 
+share_lock = threading.Lock()
+share_wake = threading.Event()
+share_seen = {}  # File signatures already read since PostBoard started.
+share_wrote = {}  # What was last written to each folder.
+share_state = {}  # What Settings shows about each folder.
+
+
+def shared():
+    """Sharing settings: who I am to friends, and the folders I share with."""
+    s = get("share", {})
+    return dict(id=s.get("id") or uuid.uuid4().hex[:12], name=s.get("name", ""),
+                full=s.get("full", False), folders=s.get("folders", []),
+                people=s.get("people", {}))
+
+
+def share_view():
+    s = shared()
+    return dict(name=s["name"], full=s["full"], groups=[
+        dict(folder=f, **share_state.get(f, dict(people=[], problem="", at=None)))
+        for f in s["folders"]])
+
+
+def take(sender, data, s):
+    """Save a friend's new matches. One bad match doesn't block the others."""
+    known = s["people"].get(sender)
+    if not known:
+        # The first name a friend uses sticks, so their matches stay together.
+        name, taken = label(data["name"]), {p["name"] for p in s["people"].values()} | {"You"}
+        n = 1
+        while (author := name if n == 1 else f"{name} {n}") in taken:
+            n += 1
+        known = s["people"][sender] = dict(name=author, full=False)
+    full = data.get("full") is True
+    with conn() as c:
+        have = set(c.execute("select mid,seat from views"))
+    for x in data["matches"]:
+        try:
+            # Once replays are included, go through old matches again to add them.
+            if (x["id"], x["seat"]) not in have or (full and not known["full"]):
+                ingest([x], False, known["name"])
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+            pass
+    known["full"] = full
+
+
+def share_folder(path, s):
+    root, problems = share.folder(path), []
+    with conn() as c:
+        rows = c.execute("select mid,summary from views where local=1 order by mid").fetchall()
+    # Summaries change with every correction, so they show when to write again.
+    now = hashlib.sha256(json.dumps([s["name"], s["full"], rows]).encode()).hexdigest()
+    if share_wrote.get(path) != now or not share.mine(root, s["id"]):
+        data = exported([mid for mid, _ in rows], s["full"])
+        share.write(root, s["name"], s["id"], dict(data, name=s["name"], full=s["full"]))
+        share_wrote[path] = now
+    people = []
+    for sender, file, sig in share.others(root, s["id"]):
+        if share_seen.get(str(file)) != sig:
+            try:
+                take(sender, share.read(file), s)
+                share_seen[str(file)] = sig
+            except ValueError as e:
+                problems.append(str(e))
+        if sender in s["people"]:
+            people.append(s["people"][sender]["name"])
+    return dict(people=people, problem=". ".join(problems), at=time.time())
+
+
+def share_now():
+    with share_lock:
+        s = shared()
+        for path in s["folders"]:
+            try:
+                share_state[path] = share_folder(path, s)
+            except (OSError, ValueError) as e:
+                # A drive that is offline keeps what was read before.
+                old = share_state.get(path, dict(people=[], at=None))
+                share_state[path] = old | dict(problem=str(e) if type(e) == ValueError
+                                               else "PostBoard can't write to that folder. Ask its owner for edit access.")
+        if s["folders"]:
+            put("share", s)
+
+
+def share_watch():
+    while True:
+        try:
+            share_now()
+        except Exception:
+            pass  # Retried next time; the folder's own problems are shown in Settings.
+        share_wake.wait(60)
+        share_wake.clear()
+
+
 def sync(day):
     end = date.fromisoformat(day)
     require(end <= datetime.now(timezone.utc).date() and end.isoformat() == day)
@@ -490,6 +586,7 @@ def watch():
                             )
                             if x:
                                 ingest([x], True, "You")
+                                share_wake.set()
                             skipped.discard(mid)
                         except sqlite3.Error:
                             raise
@@ -515,6 +612,24 @@ def find_arena():
             if (folder / "Logs").is_dir():
                 return str(folder)
     return ""
+
+
+def exported(ids, full):
+    """My own seat's matches, as the file friends import."""
+    ids = set(ids)
+    with conn() as c:
+        rows = []
+        for mid, raw in c.execute("select mid,payload from views where local=1 order by mid"):
+            if mid not in ids:
+                continue
+            x = unpack(raw)
+            x.pop("changes", None)
+            x.pop("read", None)
+            if not full:
+                for g in x["games"]:
+                    g.update(offers=[], kept=[], frames=[])
+            rows.append(x)
+    return dict(version=1, matches=rows)
 
 
 def api(path, q):
@@ -545,6 +660,7 @@ def api(path, q):
             status=status,
             update=updates.state(),
             startup=startup.state(),
+            share=share_view(),
             home=str(HOME),
             dates=dates,
         )
@@ -590,19 +706,35 @@ def api(path, q):
         require(author != "You")
         return ingest(q["data"]["matches"], False, author)
     if path == "export":
-        with conn() as c:
-            rows = []
-            for mid, raw in c.execute("select mid,payload from views where local=1"):
-                if mid not in q["ids"]:
-                    continue
-                x = unpack(raw)
-                x.pop("changes", None)
-                x.pop("read", None)
-                if not q["full"]:
-                    for g in x["games"]:
-                        g.update(offers=[], kept=[], frames=[])
-                rows.append(x)
-            return dict(version=1, matches=rows)
+        return exported(q["ids"], q["full"])
+    if path == "share":
+        require(type(q["full"]) == bool)
+        name = label(q["name"])
+        if name == "You":
+            raise ValueError("Use the name your friends know you by.")
+        root = str(share.folder(q["folder"])) if q["folder"].strip() else None
+        with share_lock:
+            s = shared()
+            s.update(name=name, full=q["full"])
+            if root and root not in s["folders"]:
+                s["folders"].append(root)
+            put("share", s)
+        share_now()
+        return share_view()
+    if path == "unshare":
+        with share_lock:
+            s = shared()
+            require(q["folder"] in s["folders"])
+            s["folders"].remove(q["folder"])
+            put("share", s)
+            share_wrote.pop(q["folder"], None)
+            share_state.pop(q["folder"], None)
+            try:
+                share.remove(Path(q["folder"]), s["id"])
+            except OSError:
+                pass
+            left = Path(q["folder"]).is_dir() and not share.mine(Path(q["folder"]), s["id"])
+        return dict(share_view(), removed=left)
     with conn() as c:
         c.execute("begin immediate")
         x, own, a = fetch(c, q["id"], q["seat"])
@@ -703,6 +835,7 @@ if __name__ == "__main__":
     repair_startup()
     threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=updates.watch, daemon=True).start()
+    threading.Thread(target=share_watch, daemon=True).start()
     if not silent:
         webbrowser.open(url)
     server.serve_forever()
