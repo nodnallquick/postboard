@@ -15,6 +15,13 @@ HOME.mkdir(exist_ok=True, parents=True)
 PORT = int(os.getenv("LANTERN_PORT", "8765"))
 HOST = f"127.0.0.1:{PORT}"
 TOKEN = secrets.token_hex(24)
+# The dashboard's files. Each one must also be listed in build_windows.py.
+ASSETS = {
+    "/styles.css": "text/css",
+    "/ui.js": "text/javascript",
+    "/PostBoard.svg": "image/svg+xml",
+    "/Archivo.woff2": "font/woff2",
+}
 status = "Waiting for Arena folder"
 wake = threading.Event()
 
@@ -529,8 +536,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Host") != HOST:
             return self.send_error(404)
-        if self.path == "/PostBoard.svg":
-            return self.respond((ROOT / "PostBoard.svg").read_bytes(), "image/svg+xml")
+        if self.path in ASSETS:
+            return self.respond(
+                (ROOT / self.path[1:]).read_bytes(), ASSETS[self.path]
+            )
         if self.path != "/":
             return self.send_error(404)
         self.respond(

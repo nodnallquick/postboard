@@ -7,7 +7,9 @@ import app
 import hashlib, io, json
 import updates
 from unittest.mock import patch
-import socket
+import re, socket, threading
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 
 def sample():
@@ -396,6 +398,25 @@ class StartupTests(unittest.TestCase):
         self.assertFalse(app.startup.state()["supported"])
         with self.assertRaises(ValueError):
             app.startup.enable()
+
+    def test_page_files_are_served(self):
+        with app.Server(("127.0.0.1", 0), app.Handler) as server:
+            host = "127.0.0.1:%d" % server.server_port
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+            self.use(app, "HOST", host)
+            with urlopen("http://" + host + "/") as r:
+                page = r.read().decode()
+            self.assertIn(app.TOKEN, page)
+            linked = set(re.findall(r'(?:href|src)="(/[^"]+)"', page))
+            self.assertEqual(linked, set(app.ASSETS))
+            for path in linked:
+                with urlopen("http://" + host + path) as r:
+                    self.assertTrue(r.headers["Content-Type"].startswith(app.ASSETS[path]))
+                    self.assertTrue(r.read())
+            with self.assertRaises(HTTPError):
+                urlopen("http://" + host + "/app.py")
+            server.shutdown()
 
     def test_second_copy_exits(self):
         with socket.socket() as s:

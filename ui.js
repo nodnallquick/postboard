@@ -1,0 +1,1394 @@
+"use strict";
+
+/* Helpers --------------------------------------------------------------- */
+
+const $ = (id) => document.getElementById(id),
+  E = (x) =>
+    String(x ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";"),
+  plural = (n, one, many = one + "s") =>
+    n.toLocaleString() + " " + (n === 1 ? one : many),
+  icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}" /></svg>`,
+  distinct = (a) => [...new Set(a)],
+  groups = (a, k) => {
+    const m = new Map();
+    for (const x of a) {
+      const y = k(x);
+      if (!m.has(y)) m.set(y, []);
+      m.get(y).push(x);
+    }
+    return [...m].sort((a, b) => b[1].length - a[1].length);
+  };
+
+async function api(path, body = {}) {
+  let r;
+  try {
+    r = await fetch("/" + path, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw Error("PostBoard isn't running. Open it from the Start menu.");
+  }
+  // A page left open across a restart has an old token and gets a plain 403.
+  if (r.status === 403) throw Error("PostBoard restarted. Reload this page.");
+  const x = await r.json();
+  if (!r.ok) throw Error(x);
+  return x;
+}
+
+/* State ----------------------------------------------------------------- */
+
+const TABS = {
+    overview: "Overview",
+    matches: "Matches",
+    matchups: "Matchups",
+    sideboard: "Sideboard",
+    hands: "Opening hands",
+    settings: "Settings & sharing",
+  },
+  ALL = {
+    author: "All contributors",
+    deck: "All decks",
+    version: "All builds",
+    opp: "All opponents",
+  },
+  SCOPES = { Personal: "Mine", Shared: "Friends", Combined: "Everyone" },
+  UNREAD = ["Pending", "Unknown", "Ambiguous", "Awaiting averages"],
+  PAGE = 100;
+
+let state,
+  shown = "", // What the current view was drawn from, to skip idle redraws.
+  tab = "overview",
+  scope = "Personal",
+  pick = { ...ALL },
+  seat = "Either",
+  plan = "", // The matchup open under Sideboard.
+  search = "",
+  limit = PAGE,
+  sorts = {},
+  pool = [],
+  current,
+  clock,
+  updating = false;
+
+const sig = (x) =>
+  JSON.stringify([x.main, x.side].map((d) => Object.entries(d).sort()));
+
+// One observation per match, chosen before any other filter.
+function choose(rows, scope, author) {
+  const picked = new Map();
+  for (const x of rows) {
+    if (
+      (scope === "Personal" && !x.local) ||
+      (scope === "Shared" &&
+        (x.local || (author !== ALL.author && x.author !== author)))
+    )
+      continue;
+    const prior = picked.get(x.id);
+    if (
+      !prior ||
+      (x.local && !prior.local) ||
+      (x.local === prior.local && x.seat < prior.seat)
+    )
+      picked.set(x.id, x);
+  }
+  return [...picked.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function select() {
+  const all = choose(state.rows, scope, pick.author),
+    decks = [ALL.deck, ...distinct(all.map((x) => x.deck))];
+  if (!decks.includes(pick.deck)) pick.deck = ALL.deck;
+  const inDeck = all.filter(
+      (x) => pick.deck === ALL.deck || x.deck === pick.deck,
+    ),
+    versions = [
+      ALL.version,
+      ...distinct(inDeck.map((x) => x.v)).sort((a, b) => a.slice(1) - b.slice(1)),
+    ];
+  if (pick.deck === ALL.deck || !versions.includes(pick.version))
+    pick.version = ALL.version;
+  const inBuild = inDeck.filter(
+      (x) => pick.version === ALL.version || x.v === pick.version,
+    ),
+    opps = [ALL.opp, ...distinct(inBuild.map((x) => x.arch)).sort()];
+  if (!opps.includes(pick.opp)) pick.opp = ALL.opp;
+  pool = inBuild.filter((x) => pick.opp === ALL.opp || x.arch === pick.opp);
+  return { decks, versions, opps };
+}
+
+const filtered = () =>
+  scope !== "Personal" || Object.keys(ALL).some((k) => pick[k] !== ALL[k]);
+
+async function load(auto = false) {
+  let next;
+  try {
+    next = await api("state");
+  } catch (e) {
+    if (!updating) alertBar(e.message, "refresh", "Try again");
+    if (!state) $("view").innerHTML = "";
+    if (auto || !state) return;
+    throw e;
+  }
+  showStatus(next.status);
+  showUpdate(next.update);
+  // Leave forms and an open review alone while they are in use.
+  const busy = auto && (tab === "settings" || $("dlg").open || $("player")),
+    data = JSON.stringify([next.rows, next.config, next.meta]);
+  if (busy || (auto && data === shown)) return;
+  shown = data;
+  state = next;
+  const versions = new Map();
+  state.rows.forEach((x, i) => (x.i = i));
+  for (const x of [...state.rows].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (!versions.has(x.deck)) versions.set(x.deck, []);
+    const vs = versions.get(x.deck),
+      k = sig(x);
+    if (!vs.includes(k)) vs.push(k);
+    x.v = "V" + (vs.indexOf(k) + 1);
+  }
+  render();
+}
+
+/* Records and marks ----------------------------------------------------- */
+
+const games = (a) => a.flatMap((x) => x.games.map((g, i) => ({ ...g, n: i + 1, x }))),
+  game1 = (a) => a.filter((g) => g.n === 1),
+  postboard = (a) => a.filter((g) => g.n > 1),
+  onPlay = (a) => a.filter((g) => g.play === true),
+  onDraw = (a) => a.filter((g) => g.play === false),
+  wins = (a) => a.filter((x) => x.win).length,
+  rate = (a) => (a.length ? wins(a) / a.length : null),
+  pct = (a) => (a.length ? Math.round(100 * rate(a)) + "%" : "–"),
+  rec = (a) => wins(a) + "–" + (a.length - wins(a)),
+  THIN = 5;
+
+const rateHtml = (a) =>
+    a.length
+      ? `<span class="rate${a.length < THIN ? " thin" : ""}"><b>${pct(a)}</b><span>${rec(a)}</span></span>`
+      : `<span class="quiet">–<span class="sr">No games</span></span>`,
+  rateCol = (label, of) => ({
+    label,
+    cls: "num",
+    sort: (r) => rate(of(r)),
+    html: (r) => rateHtml(of(r)),
+  });
+
+function shift(g1, post) {
+  const a = rate(g1),
+    b = rate(post),
+    at = (v) => (v * 100).toFixed(1) + "%",
+    label = [a !== null && "Game 1 " + pct(g1), b !== null && "postboard " + pct(post)]
+      .filter(Boolean)
+      .join(", ");
+  return `<span class="shift" role="img" aria-label="${label || "No games"}">${
+    a !== null && b !== null
+      ? `<i style="left:${at(Math.min(a, b))};width:${at(Math.abs(a - b))}"></i>`
+      : ""
+  }${a !== null ? `<span class="mark" style="left:${at(a)}"></span>` : ""}${
+    b !== null ? `<span class="mark post" style="left:${at(b)}"></span>` : ""
+  }</span>`;
+}
+
+const shiftCol = (of) => ({
+    label: '<span class="axis" aria-hidden="true"><span>0%</span><span>Even</span><span>100%</span></span><span class="sr">Game 1 to postboard</span>',
+    html: (r) => shift(game1(of(r)), postboard(of(r))),
+  }),
+  KEY1 = '<span class="key">Game 1</span>',
+  KEY2 = '<span class="key post">Postboard</span>';
+
+const strip = (list) =>
+    `<span class="strip" role="img" aria-label="${list
+      .map((g, i) => `Game ${i + 1} ${g.win ? "won" : "lost"}`)
+      .join(", ")}">${list.map(tile).join("")}</span>`,
+  tile = (g, i) =>
+    `<span class="tile${i ? "" : " first"}${g.win ? " won" : ""}" aria-hidden="true">${g.win ? "W" : "L"}</span>`,
+  result = (x) => {
+    const w = wins(x.games);
+    return `${x.win ? "Won" : "Lost"} ${w}–${x.games.length - w}`;
+  };
+
+const build = (x) => `${E(x.deck)} <span class="build">${x.v}</span>`,
+  buildKey = (x) => x.deck + "\n" + x.v;
+
+function when(iso, long = false) {
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, {
+    year:
+      long || d.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+const day = (iso) => {
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, {
+    year: d.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
+    month: "short",
+    day: "numeric",
+  });
+};
+
+function cards(list, live = []) {
+  if (!list.length) return '<span class="quiet">None</span>';
+  const n = new Map();
+  for (const c of list) n.set(c, (n.get(c) || 0) + 1);
+  return `<ul class="cards">${[...n]
+    .map(
+      ([c, k]) =>
+        `<li class="card${live.includes(c) ? " live" : ""}">${E(c)}${k > 1 ? ` <b>×${k}</b>` : ""}</li>`,
+    )
+    .join("")}</ul>`;
+}
+
+/* Tables ---------------------------------------------------------------- */
+
+// cols: {label, html(row), sort?(row), cls?, asc?}. The first is the row header.
+function table({ id, label, cols, rows, sort, cls = "", max = Infinity }) {
+  const s = sorts[id] || sort,
+    c = s && cols[s.col];
+  if (c?.sort) {
+    const flip = s.asc ? 1 : -1;
+    rows = [...rows].sort((a, b) => {
+      const x = c.sort(a),
+        y = c.sort(b);
+      // Nothing recorded is not a zero, so it stays at the end either way.
+      if (x === null || y === null) return (x === null) - (y === null);
+      return flip * (typeof x === "string" ? x.localeCompare(y) : x - y);
+    });
+  }
+  return `<div class="scroll ${cls}"><table aria-label="${E(label)}"><thead><tr>${cols
+    .map(
+      (c, i) =>
+        `<th scope="col" class="${c.cls || ""}"${
+          s && i === s.col ? ` aria-sort="${s.asc ? "ascending" : "descending"}"` : ""
+        }>${
+          c.sort
+            ? `<button id="sort-${id}-${i}" data-act="sort" data-table="${id}" data-col="${i}" data-asc="${
+                s && i === s.col ? !s.asc : !!c.asc
+              }">${c.label}</button>`
+            : c.label
+        }</th>`,
+    )
+    .join("")}</tr></thead><tbody>${rows
+    .slice(0, max)
+    .map(
+      (r) =>
+        `<tr>${cols
+          .map((c, i) =>
+            i
+              ? `<td class="${c.cls || ""}">${c.html(r)}</td>`
+              : `<th scope="row" class="${c.cls || ""}">${c.html(r)}</th>`,
+          )
+          .join("")}</tr>`,
+    )
+    .join("")}</tbody></table></div>`;
+}
+
+function matchTable(id, rows, max) {
+  const cols = [
+    {
+      label: "Opponent",
+      asc: true,
+      sort: (x) => x.arch,
+      html: (x) =>
+        `<button class="open" id="${id}-${x.id}" data-act="open" data-i="${x.i}">${E(x.arch)}<span class="sr">, ${result(x)}, review match</span></button>`,
+    },
+    { label: "Games", html: (x) => strip(x.games) },
+    { label: "Result", sort: (x) => +x.win, html: result },
+    { label: "Deck", asc: true, cls: "c-deck", sort: (x) => x.deck, html: build },
+    ...(scope === "Personal"
+      ? []
+      : [
+          {
+            label: "Played by",
+            asc: true,
+            cls: "c-by",
+            sort: (x) => x.author,
+            html: (x) => E(x.author),
+          },
+        ]),
+    {
+      label: "Played",
+      cls: "num c-date",
+      sort: (x) => x.date,
+      html: (x) => `<time datetime="${E(x.date)}">${when(x.date)}</time>`,
+    },
+  ];
+  return table({
+    id,
+    label: "Matches",
+    cls: "rows",
+    cols: id === "recent" ? cols.map((c) => ({ ...c, sort: undefined })) : cols,
+    rows,
+    max,
+    sort: id === "recent" ? undefined : { col: cols.length - 1, asc: false },
+  });
+}
+
+/* Views ----------------------------------------------------------------- */
+
+const views = { overview, matches, matchups, sideboard, hands, settings };
+
+function render() {
+  if (!state) return;
+  // Redrawing replaces the focused control, so put focus back afterwards.
+  const at = document.activeElement,
+    id = at?.id,
+    caret = at?.type === "search" ? at.selectionStart : null;
+  document.title = TABS[tab] + " · PostBoard";
+  $("nav").innerHTML = Object.entries(TABS)
+    .map(
+      ([k, label]) =>
+        `<a id="nav-${k}" href="#${k}"${k === tab ? ' aria-current="page"' : ""}>${E(label)}</a>`,
+    )
+    .join("");
+  // On narrow windows the tabs scroll sideways, so keep the current one in view.
+  const strip = $("nav"),
+    here = strip.querySelector("[aria-current]");
+  strip.scrollLeft = here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
+  const options = select();
+  if (tab === "overview" && !state.config.player && !state.rows.length) {
+    $("bar").innerHTML = "";
+    $("view").innerHTML = setup();
+  } else {
+    const usable = tab !== "settings" && state.rows.length;
+    $("bar").innerHTML =
+      `<h1>${E(TABS[tab])}${
+        usable
+          ? `<span>${plural(pool.length, "match", "matches")}, ${plural(games(pool).length, "game")}</span>`
+          : ""
+      }</h1>` + (usable ? filterBar(options) : "");
+    $("view").innerHTML =
+      tab === "settings" ? settings() : !state.rows.length ? waiting() : pool.length ? views[tab]() : noMatch();
+  }
+  reach();
+  if (id && at !== document.body && !at.isConnected && $(id)) {
+    $(id).focus({ preventScroll: true });
+    if (caret !== null) $(id).setSelectionRange(caret, caret);
+  }
+}
+
+// A table wider than its window needs to be scrollable from the keyboard.
+function reach() {
+  for (const el of document.querySelectorAll(".scroll"))
+    if (el.scrollWidth > el.clientWidth) el.tabIndex = 0;
+    else el.removeAttribute("tabindex");
+}
+addEventListener("resize", reach);
+
+function filterBar({ decks, versions, opps }) {
+  const field = (key, label, values, value) =>
+    `<label class="filter"><span>${label}</span><select id="f-${key}" data-change="filter" data-key="${key}">${values
+      .map((v) => {
+        const [k, text] = Array.isArray(v) ? v : [v, v];
+        return `<option value="${E(k)}"${k === value ? " selected" : ""}>${E(text)}</option>`;
+      })
+      .join("")}</select></label>`;
+  return `<div class="filters">${
+    field("scope", "Matches", Object.entries(SCOPES), scope) +
+    (scope === "Shared"
+      ? field(
+          "author",
+          "From",
+          [
+            ALL.author,
+            ...distinct(state.rows.filter((x) => !x.local).map((x) => x.author)),
+          ],
+          pick.author,
+        )
+      : "") +
+    field("deck", "Deck", decks, pick.deck) +
+    (pick.deck === ALL.deck ? "" : field("version", "Build", versions, pick.version)) +
+    field("opp", "Against", opps, pick.opp)
+  }${filtered() ? '<button class="text" data-act="clear">Clear filters</button>' : ""}</div>`;
+}
+
+function setup() {
+  return `<div class="setup">
+    <h1>Set up PostBoard</h1>
+    <p class="quiet">Your matches stay on this computer unless you share them.</p>
+    <form data-submit="configure">
+      <ol class="steps">
+        <li><h2>Turn on detailed logs</h2>
+          <p>In Arena, open Options, then Account, and turn on Detailed Logs (Plugin Support).</p></li>
+        <li class="stack"><h2>Enter your Arena name</h2>
+          <label class="field"><span>Display name</span>
+            <input id="player" required maxlength="200" autocomplete="off" spellcheck="false" />
+            <small>Leave off the number after #.</small></label>
+          ${
+            state.detected
+              ? `<details><summary>Arena folder found. Check or change it</summary>${folderField(state.detected)}</details>`
+              : folderField("")
+          }
+          <p id="configError" class="problem" role="alert"></p>
+          <button class="primary">Start tracking</button></li>
+      </ol>
+    </form>
+    <p class="note">Only looking at a friend's matches? <a href="#settings">Import their file</a>.</p>
+  </div>`;
+}
+const folderField = (value) => `<label class="field"><span>Arena folder</span>
+  <input id="folder" autocomplete="off" spellcheck="false" value="${E(value)}" placeholder="C:\\Program Files\\Wizards of the Coast\\MTGA" />
+  <small>The folder that holds MTGA.exe. On Steam, use Manage, then Browse local files.</small></label>`;
+
+const waiting = () =>
+    state.config.player
+      ? `<div class="empty"><h2>Waiting for your first match</h2>
+      <p>Finish a match as ${E(state.config.player)} with Detailed Logs on. PostBoard checks every 30 seconds.</p>
+      <p class="quiet">You can close this tab and keep playing. Open PostBoard from the Start menu to come back.</p></div>`
+      : `<div class="empty"><h2>No matches yet</h2>
+      <p><a href="#overview">Set up tracking</a> to record your own, or <a href="#settings">import a friend's file</a>.</p></div>`,
+  noMatch = () =>
+    scope === "Shared" && !state.rows.some((x) => !x.local)
+      ? `<div class="empty"><h2>No matches from friends yet</h2>
+        <p>Import a file they exported from their own PostBoard.</p>
+        <div class="actions"><a href="#settings">Import a file</a><button class="text" data-act="clear">Back to my matches</button></div></div>`
+      : `<div class="empty"><h2>No matches fit these filters</h2>
+        <button data-act="clear">Clear filters</button></div>`;
+
+function headline(g1, post) {
+  if (!post.length) return "No postboard games yet";
+  if (!g1.length) return `You win ${pct(post)} after sideboarding`;
+  const d = Math.round(100 * rate(post)) - Math.round(100 * rate(g1)),
+    who = scope === "Personal" ? "You win" : "Win rate is";
+  return d
+    ? `${who} ${pct(post)} after sideboarding, ${plural(Math.abs(d), "point")} ${d > 0 ? "above" : "below"} game 1`
+    : `${who} ${pct(post)} after sideboarding, the same as game 1`;
+}
+
+function overview() {
+  const gs = games(pool),
+    g1 = game1(gs),
+    post = postboard(gs),
+    form = pool.slice(0, 30).reverse(),
+    cell = (a) => `<td class="num">${rateHtml(a)}</td>`,
+    row = (name, a, marks) =>
+      `<tr><th scope="row">${name}</th><td>${marks}</td>${cell(a)}${cell(onPlay(a))}${cell(onDraw(a))}</tr>`,
+    of = ([, a]) => games(a);
+  return `<div class="lead">
+      <div><h2>Match win rate</h2>
+        <b class="figure">${pct(pool)}</b>
+        <span>${rec(pool)} in ${plural(pool.length, "match", "matches")}</span>
+        <div class="form" role="img" aria-label="Last ${form.length} matches, oldest first: ${wins(form)} won, ${form.length - wins(form)} lost">${form
+          .map((x) => `<i${x.win ? ' class="won"' : ""}></i>`)
+          .join("")}</div>
+        <span class="small quiet">Last ${form.length}: wins up, losses down</span>
+      </div>
+      <div class="phases"><h2>${headline(g1, post)}</h2>
+        <div class="scroll"><table aria-label="Game win rate by phase and seat">
+          <thead><tr><th scope="col">Games</th><th scope="col">${shiftCol().label}</th>
+            <th scope="col" class="num">All</th><th scope="col" class="num">On the play</th><th scope="col" class="num">On the draw</th></tr></thead>
+          <tbody>${row(KEY1, g1, shift(g1, []))}${row(KEY2, post, shift([], post))}${row("All games", gs, "")}</tbody>
+        </table></div>
+      </div>
+    </div>
+    <div class="block"><h2>Your builds</h2>${table({
+      id: "builds",
+      label: "Results by build",
+      rows: groups(pool, buildKey),
+      sort: { col: 1, asc: false },
+      cols: [
+        { label: "Deck", asc: true, sort: ([, a]) => a[0].deck, html: ([, a]) => build(a[0]) },
+        matchCount,
+        rateCol("Match wins", ([, a]) => a),
+        shiftCol(of),
+        rateCol(KEY1, (r) => game1(of(r))),
+        rateCol(KEY2, (r) => postboard(of(r))),
+        { label: "Last played", cls: "num", sort: ([, a]) => a[0].date, html: ([, a]) => day(a[0].date) },
+      ],
+    })}</div>
+    <div class="block"><div class="head"><h2>Recent matches</h2><a href="#matches">All matches</a></div>${matchTable("recent", pool.slice(0, 5))}</div>`;
+}
+const matchCount = {
+  label: "Matches",
+  cls: "num",
+  sort: ([, a]) => a.length,
+  html: ([, a]) => a.length,
+};
+
+function matches() {
+  return (
+    matchTable("matches", pool, limit) +
+    (pool.length > limit
+      ? `<p class="note">Showing ${limit} of ${pool.length}. <button id="more" class="text" data-act="more">Show ${Math.min(PAGE, pool.length - limit)} more</button></p>`
+      : "")
+  );
+}
+
+function matchups() {
+  const of = ([, a]) => games(a),
+    rows = groups(pool, (x) => x.arch),
+    builds = groups(pool, buildKey);
+  return `${table({
+    id: "matchups",
+    label: "Results by opponent",
+    rows,
+    sort: { col: 1, asc: false },
+    cols: [
+      {
+        label: "Opponent",
+        asc: true,
+        sort: ([k]) => k,
+        html: ([k]) =>
+          `<button class="text" data-act="against" data-opp="${E(k)}" title="Show these matches">${E(k)}</button>`,
+      },
+      matchCount,
+      rateCol("Match wins", ([, a]) => a),
+      shiftCol(of),
+      rateCol(KEY1, (r) => game1(of(r))),
+      rateCol(KEY2, (r) => postboard(of(r))),
+      rateCol("Post, on the play", (r) => onPlay(postboard(of(r)))),
+      rateCol("Post, on the draw", (r) => onDraw(postboard(of(r)))),
+    ],
+  })}
+  <p class="note">Dimmed win rates come from fewer than ${THIN} games.</p>
+  ${
+    builds.length > 1
+      ? `<div class="block"><h2>Match wins by build</h2>${table({
+          id: "matrix",
+          label: "Match wins by opponent and build",
+          rows,
+          cols: [
+            { label: "Opponent", html: ([k]) => E(k) },
+            ...builds.map(([, b]) =>
+              rateCol(build(b[0]), ([, a]) => a.filter((x) => buildKey(x) === buildKey(b[0]))),
+            ),
+          ],
+        })}</div>`
+      : ""
+  }
+  <div class="block"><div class="head"><h2>How opponents are named</h2>${metaButton()}</div>
+    <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>
+    <p class="note">Pending means not compared yet. Unknown means too few cards were seen. Ambiguous means more than one deck fits. You can name any of them in a match review.</p></div>`;
+}
+
+const entries = (d) => Object.entries(d).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+  inline = (d) => entries(d).map(([k, v]) => `${v} ${E(k)}`).join(", ") || "Nothing",
+  swapList = (title, d) =>
+    `<div><h3>${title}</h3><ul>${
+      entries(d)
+        .map(([k, v]) => `<li><b>${v}</b><span>${E(k)}</span></li>`)
+        .join("") || '<li class="quiet">Nothing</li>'
+    }</ul></div>`,
+  swap = (g) =>
+    `<div class="swap">${swapList("Bring in", g.boardin)}${swapList("Take out", g.boardout)}</div>`;
+
+function sideboard() {
+  const seats = `<div class="segmented" role="group" aria-label="Seat">${[
+      ["Either", "Play or draw"],
+      ["Play", "On the play"],
+      ["Draw", "On the draw"],
+    ]
+      .map(
+        ([k, label]) =>
+          `<button id="seat-${k}" data-act="seat" data-seat="${k}" aria-pressed="${seat === k}">${label}</button>`,
+      )
+      .join("")}</div>`,
+    post = postboard(games(pool)).filter(
+      (g) => seat === "Either" || g.play === (seat === "Play"),
+    ),
+    known = groups(
+      post.filter((g) => !UNREAD.includes(g.x.arch)),
+      (g) => g.x.arch,
+    ).flatMap(([, b]) => groups(b, (g) => JSON.stringify([g.x.arch, g.x.deck, g.x.v]))),
+    unread = post.length - known.reduce((n, [, b]) => n + b.length, 0),
+    left = unread
+      ? `<p class="note">${plural(unread, "game")} left out because the opponent's deck isn't known. Name it in a match review to include it.</p>`
+      : "";
+  if (!known.length && unread)
+    return `<div class="empty"><h2>Your opponents' decks aren't named yet</h2>
+      <p>Sideboard plans are compared by opponent. PostBoard can name decks from the cards you saw, or you can name them yourself in a <a href="#matches">match review</a>.</p>
+      <p id="metaStatus" class="quiet" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}</div>`;
+  if (!known.length)
+    return `${seats}<div class="empty"><h2>No sideboard plans to compare</h2><p>Plans appear here after game 2 against a named deck.</p></div>${left}`;
+  if (!known.some(([k]) => k === plan)) plan = known[0][0];
+  const list = known.find(([k]) => k === plan)[1],
+    { x } = list[0],
+    many = distinct(known.map(([, b]) => buildKey(b[0].x))).length > 1,
+    before = pool.filter((m) => m.arch === x.arch && buildKey(m) === buildKey(x)),
+    first = game1(games(before)),
+    plans = groups(list, (g) =>
+      JSON.stringify([g.boardin, g.boardout].map((z) => Object.entries(z).sort())),
+    ).map(([, b]) => ({
+      g: b[0],
+      b,
+      n: distinct(b.map((g) => g.x.id)).length,
+      score: (wins(b) + 2) / (b.length + 4),
+    }));
+  plans.sort((a, b) => b.score - a.score);
+  const best = plans.find((p) => p.n >= 3),
+    top = best || plans[0],
+    rest = plans.filter((p) => p !== top);
+  return `<div class="guide">
+    <ul class="index" aria-label="Matchups">${known
+      .map(
+        ([k, b], i) =>
+          `<li><button id="plan-${i}" data-act="plan" data-plan="${E(k)}" aria-pressed="${k === plan}">${E(b[0].x.arch)}<span>${pct(b)}</span>${
+            many ? `<span>${E(b[0].x.deck.length > 26 ? b[0].x.deck.slice(0, 25) + "…" : b[0].x.deck)} ${b[0].x.v}</span>` : `<span>${plural(b.length, "game")}</span>`
+          }<span>${rec(b)}</span></button></li>`,
+      )
+      .join("")}</ul>
+    <div>
+      <div class="head"><div><h2>${E(x.arch)}</h2><span class="quiet">with ${build(x)}</span></div>${seats}</div>
+      ${table({
+        id: "guide-shift",
+        label: "Game 1 and postboard results",
+        rows: [0],
+        cols: [
+          { ...rateCol(KEY1, () => first), sort: undefined },
+          { ...shiftCol(), html: () => shift(first, list) },
+          { ...rateCol(KEY2, () => list), sort: undefined },
+        ],
+      })}
+      <section class="plan"><div class="head"><h2>${best ? "Suggested plan" : "Best plan so far"}</h2>
+        <span>${rateHtml(top.b)} in ${plural(top.n, "match", "matches")}</span></div>
+        ${best ? "" : `<p class="quiet">A suggestion needs three matches with the same plan.</p>`}
+        ${swap(top.g)}</section>
+      ${
+        rest.length
+          ? `<div class="block"><h2>Other plans you've tried</h2>${table({
+              id: "plans",
+              label: "Other plans",
+              rows: rest,
+              cols: [
+                { label: "Bring in", cls: "swaps", html: (p) => inline(p.g.boardin) },
+                { label: "Take out", cls: "swaps", html: (p) => inline(p.g.boardout) },
+                { ...rateCol("Wins", (p) => p.b), sort: undefined },
+                { label: "Matches", cls: "num", html: (p) => p.n },
+              ],
+            })}</div>`
+          : ""
+      }
+      <details class="note"><summary>How plans are ranked</summary>
+        <p>A plan is the exact set of cards swapped since game 1, for one build. Plans rank by (wins + 2) ÷ (games + 4), so a short lucky run doesn't jump ahead. These are your results, not proof that a plan caused them.</p></details>
+      ${left}
+    </div></div>`;
+}
+
+function hands() {
+  const kept = games(pool).filter((g) => g.kept.length);
+  if (!kept.length)
+    return `<div class="empty"><h2>No opening hands recorded</h2><p>Files from friends leave hands out unless they choose to include them.</p></div>`;
+  const byHand = (id, label, first, key) =>
+      `<div>${table({
+        id,
+        label,
+        rows: groups(kept, key),
+        sort: { col: 0, asc: id === "mulligans" },
+        cols: [
+          { label: first, sort: ([k]) => k, asc: id === "mulligans", html: ([k]) => k },
+          { label: "Games", cls: "num", sort: ([, a]) => a.length, html: ([, a]) => a.length },
+          rateCol("Wins", ([, a]) => a),
+          rateCol("Play", ([, a]) => onPlay(a)),
+          rateCol("Draw", ([, a]) => onDraw(a)),
+        ],
+      })}</div>`,
+    by = new Map(),
+    total = [kept.length, wins(kept)],
+    tally = (n, w) => ({ length: n, w });
+  for (const g of kept) {
+    for (const c of new Set(g.offers.flat().concat(g.kept)))
+      if (!by.has(c)) by.set(c, { c, n: 0, w: 0, fn: 0, fw: 0 });
+    for (const c of new Set(g.kept)) {
+      by.get(c).n++;
+      by.get(c).w += g.win;
+    }
+    for (const c of new Set(g.offers[0])) {
+      by.get(c).fn++;
+      by.get(c).fw += g.win;
+    }
+  }
+  // Counted once above, so these cells take totals instead of lists of games.
+  const share = (n, w) => (n ? w / n : null),
+    cell = (n, w) =>
+      n
+        ? `<span class="rate${n < THIN ? " thin" : ""}"><b>${Math.round((100 * w) / n)}%</b><span>${w}–${n - w}</span></span>`
+        : rateHtml([]),
+    col = (label, f) => ({
+      label,
+      cls: "num",
+      sort: (r) => share(...f(r)),
+      html: (r) => cell(...f(r)),
+    }),
+    gap = (r) => {
+      const a = share(r.n, r.w),
+        b = share(total[0] - r.n, total[1] - r.w);
+      return a === null || b === null ? null : Math.round(100 * a) - Math.round(100 * b);
+    },
+    q = search.trim().toLocaleLowerCase(),
+    rows = [...by.values()].filter((r) => r.c.toLocaleLowerCase().includes(q));
+  return `<div class="pair">${byHand("sizes", "Results by cards kept", "Cards kept", (g) => g.kept.length)}${byHand(
+    "mulligans",
+    "Results by mulligans",
+    "Mulligans",
+    (g) => g.offers.length - 1,
+  )}</div>
+  <div class="block"><div class="head"><h2>Cards in the hands you kept</h2>
+    <label class="filter"><span>Find</span><input id="search" type="search" data-input="search" value="${E(search)}" placeholder="Card name" autocomplete="off" /></label></div>
+  ${
+    rows.length
+      ? table({
+          id: "cards",
+          label: "Results by card in opening hand",
+          rows,
+          sort: { col: 1, asc: false },
+          cols: [
+            { label: "Card", asc: true, sort: (r) => r.c, html: (r) => E(r.c) },
+            { label: "Kept", cls: "num", sort: (r) => r.n, html: (r) => r.n },
+            col("Wins with", (r) => [r.n, r.w]),
+            col("Wins without", (r) => [total[0] - r.n, total[1] - r.w]),
+            {
+              label: "Difference",
+              cls: "num",
+              sort: gap,
+              html: (r) => {
+                const d = gap(r);
+                return d === null
+                  ? "–"
+                  : `<span${r.n < THIN ? ' class="thin"' : ""}>${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d)}</span>`;
+              },
+            },
+            col("In first seven", (r) => [r.fn, r.fw]),
+          ],
+        })
+      : `<p class="empty">No card matches “${E(search)}”.</p>`
+  }
+  <p class="note">Each game counts once, however many copies you held. Dimmed win rates come from fewer than ${THIN} games.</p></div>`;
+}
+
+/* Settings and sharing -------------------------------------------------- */
+
+const metaStatus = (m) =>
+    [
+      m.day
+        ? `${plural(m.names.length, "average deck")} from MTGDecks, updated ${m.day}.`
+        : "No average decks saved yet.",
+      m.message,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  metaButton = () =>
+    `<button id="updateMeta" data-act="refreshMeta"${state.meta.busy ? " disabled" : ""}>${state.meta.busy ? "Updating decks…" : "Update decks"}</button>`;
+
+function settings() {
+  const mine = state.rows.filter((x) => x.local).length,
+    chosen = pool.filter((x) => x.local).length,
+    s = state.startup,
+    section = (title, body, lead = "") =>
+      `<section class="setting"><div><h2>${title}</h2>${lead ? `<p class="quiet">${lead}</p>` : ""}</div><div class="stack">${body}</div></section>`,
+    what = [
+      pick.deck !== ALL.deck && E(pick.deck) + (pick.version !== ALL.version ? " " + pick.version : ""),
+      pick.opp !== ALL.opp && "against " + E(pick.opp),
+    ].filter(Boolean);
+  return (
+    section(
+      "Tracking",
+      `<form class="stack" style="width:100%" data-submit="configure">
+        <label class="field"><span>Arena display name</span>
+          <input id="player" required maxlength="200" autocomplete="off" spellcheck="false" value="${E(state.config.player)}" /></label>
+        ${folderField(state.config.folder || state.detected)}
+        <p id="configError" class="problem" role="alert"></p>
+        <button>${state.config.player ? "Save tracking settings" : "Start tracking"}</button></form>
+      ${
+        s.supported
+          ? `<label class="check"><input id="startup" type="checkbox" data-change="startup"${s.on ? " checked" : ""} /> Start PostBoard when I sign in to Windows</label>${
+              s.on && s.blocked
+                ? '<p class="problem">Windows is blocking this. Open Windows Settings, then Apps, then Startup, and turn on PostBoard.</p>'
+                : ""
+            }`
+          : ""
+      }`,
+      "One Arena account per PostBoard folder.",
+    ) +
+    section(
+      "Import a friend's matches",
+      `<form class="stack" style="width:100%" data-submit="receive">
+        <label class="field"><span>Friend's name</span><input id="alias" required maxlength="200" autocomplete="off" />
+          <small>Use the same name each time so their matches stay together.</small></label>
+        <label class="field"><span>Their PostBoard file</span><input id="file" type="file" accept=".json" required /></label>
+        <p id="importError" class="problem" role="alert"></p>
+        <button>Import matches</button></form>`,
+      "If you played each other, the match still counts once.",
+    ) +
+    section(
+      "Export my matches",
+      `<p>The file holds deck lists, results, sideboarding and the cards opponents showed. Check it before you share it.</p>
+      <label class="check"><input id="full" type="checkbox" /> Include opening hands and replays</label>
+      <div class="actions"><button data-act="exportAll"${mine ? "" : " disabled"}>Export all ${plural(mine, "match", "matches")}</button>
+        ${filtered() && chosen ? `<button data-act="exportSome">Export ${plural(chosen, "filtered match", "filtered matches")}</button>` : ""}</div>
+      ${filtered() && chosen && what.length ? `<p class="quiet small">Filtered to ${what.join(" ")}.</p>` : ""}`,
+      "Only your own seat is included.",
+    ) +
+    section(
+      "Opponent decks",
+      `<p id="metaStatus" role="status">${E(metaStatus(state.meta))}</p>${metaButton()}
+      <details><summary>Decks included</summary><p id="metaNames" class="quiet">${E(state.meta.names.join(", ") || "None yet")}</p></details>
+      <details><summary>Use your own average decks</summary><form class="stack" data-submit="syncNow">
+        <p>PostBoard uses these when MTGDecks data is missing. Save one Arena deck list per archetype as a text file, in a folder named for the 14 days it covers, in UTC:</p>
+        <p><code>${E(state.home)}/References/YYYY-MM-DD_YYYY-MM-DD</code></p>
+        <label class="field"><span>Last day covered</span><input type="date" id="day" required value="${new Date().toISOString().slice(0, 10)}" /></label>
+        <p id="syncError" class="problem" role="alert"></p>
+        <button>Load deck files</button>
+        <p class="quiet">Loaded so far: ${E(state.dates.join(", ") || "none")}</p></form></details>`,
+      'Matches are named by comparing cards seen with <a href="https://mtgdecks.net/Standard" target="_blank" rel="noreferrer">MTGDecks</a> Standard averages. PostBoard updates them weekly. Names already saved don\'t change.',
+    ) +
+    section(
+      "Updates",
+      `<p id="updateStatus" role="status">${E(updateStatus(state.update))}</p><p id="updateError" class="problem" role="alert"></p>${
+        state.update.version ? '<button data-act="checkUpdate">Check for updates</button>' : ""
+      }`,
+    ) +
+    section(
+      "Stop PostBoard",
+      `<p>Tracking ends until you open PostBoard again. Your matches are kept.</p><button class="danger" data-act="shutdown">Stop PostBoard…</button>`,
+    )
+  );
+}
+
+async function pollMeta() {
+  if (updating || !state || !$("metaStatus")) return;
+  const active = state.meta.busy,
+    m = await api("meta").catch(() => null);
+  if (!m) return;
+  state.meta = m;
+  if (!$("metaStatus")) return;
+  if ($("metaStatus").textContent !== metaStatus(m)) $("metaStatus").textContent = metaStatus(m);
+  if ($("metaNames")) $("metaNames").textContent = m.names.join(", ") || "None yet";
+  $("updateMeta").disabled = m.busy;
+  $("updateMeta").textContent = m.busy ? "Updating decks…" : "Update decks";
+  if (active && !m.busy && tab !== "settings" && !$("dlg").open) await load();
+}
+
+/* Feedback -------------------------------------------------------------- */
+
+let timer;
+function note(message) {
+  clearTimeout(timer);
+  // Anything outside an open dialog is inert, so the message moves inside it.
+  const toast = $("toast"),
+    home = $("ask").open ? $("ask") : $("dlg").open ? $("dlg") : document.body;
+  if (toast.parentNode !== home) home.append(toast);
+  toast.textContent = message;
+  timer = setTimeout(() => (toast.textContent = ""), Math.max(5000, message.length * 70));
+}
+
+function alertBar(message, act, label) {
+  $("alert").hidden = !message;
+  const html = message
+    ? `<span>${E(message)}</span><button data-act="${act}">${label}</button>`
+    : "";
+  if ($("alert").dataset.html !== html) {
+    $("alert").dataset.html = html;
+    $("alert").innerHTML = html;
+  }
+}
+
+// The tracker reports one line of text; problems move to the bar below the header.
+function showStatus(text) {
+  const setupProblem = text.match(/^Check setup: (.*)/s),
+    lost = text.match(/could not be saved: (\d+)/);
+  $("status").textContent = setupProblem
+    ? "Not tracking"
+    : text.split(" · ").slice(0, 2).join(", ") +
+      (lost ? `, ${plural(+lost[1], "match", "matches")} not saved` : "");
+  $("status").title = text;
+  if (setupProblem)
+    alertBar("PostBoard can't read your Arena matches. " + setupProblem[1], "goSettings", "Open settings");
+  else alertBar("");
+}
+
+function ask({ title, body = "", action, danger }) {
+  const d = $("ask");
+  d.innerHTML = `<form method="dialog" class="stack"><h2 id="askTitle">${title}</h2>${body}
+    <div class="actions"><button value="" formnovalidate>Cancel</button><button value="yes" class="${danger ? "danger" : "primary"}">${action}</button></div></form>`;
+  d.returnValue = "";
+  d.showModal();
+  d.querySelector("input")?.select();
+  return new Promise((done) => {
+    d.onclose = () => {
+      if ($("toast").parentNode === d) document.body.append($("toast"));
+      done(d.returnValue === "yes");
+    };
+  });
+}
+
+// Runs one action, locks its button, and puts any problem where it happened.
+async function run(el, fn, slot) {
+  if (el?.getAttribute("aria-busy")) return;
+  const place = slot && $(slot);
+  if (place) place.textContent = "";
+  el?.setAttribute("aria-busy", "true");
+  try {
+    await fn(el);
+  } catch (e) {
+    if (slot && $(slot)) $(slot).textContent = e.message;
+    else note(e.message);
+  } finally {
+    el?.removeAttribute("aria-busy");
+  }
+}
+
+/* Updates --------------------------------------------------------------- */
+
+function showUpdate(u) {
+  if (state) state.update = u;
+  const busy = u.busy || updating;
+  $("updateNow").hidden = !u.latest;
+  $("updateNow").disabled = busy;
+  $("updateNow").textContent = busy ? "Updating…" : "Update to " + u.latest;
+  if ($("updateStatus")) $("updateStatus").textContent = updateStatus(u);
+}
+function updateStatus(u) {
+  if (!u.version)
+    return "This copy wasn't built from a release, so it doesn't check for updates.";
+  return `Version ${u.version}. ${
+    u.message ||
+    (u.latest
+      ? `PostBoard ${u.latest} is available.`
+      : "PostBoard checks for updates every six hours.")
+  }`;
+}
+async function installUpdate() {
+  if (updating) return;
+  updating = true;
+  const end = Date.now() + 600000;
+  try {
+    showUpdate(await api("update"));
+    // PostBoard goes away and comes back with a new token when it is done.
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 1500));
+      let page;
+      try {
+        page = await (await fetch("/", { cache: "no-store" })).text();
+      } catch {
+        $("status").textContent = "Restarting PostBoard…";
+        continue;
+      }
+      if (!page.includes(TOKEN)) return location.reload();
+      const u = await api("updates").catch(() => null);
+      if (!u) continue;
+      state.update = u;
+      $("status").textContent = u.message;
+      if (!u.busy) throw Error(u.message);
+    }
+    throw Error("The update didn't finish. Open PostBoard from the Start menu.");
+  } finally {
+    updating = false;
+    showUpdate({ ...state.update, busy: false });
+  }
+}
+
+/* Match review ---------------------------------------------------------- */
+
+async function openMatch(i) {
+  clearInterval(clock);
+  const x = state.rows[i],
+    seats = state.rows.filter((y) => y.id === x.id);
+  current = await api("match", { id: x.id, seat: x.seat });
+  const read = x.read,
+    changes = current.changes || [];
+  $("detail").innerHTML = `<header>
+      <div><h2 id="dlgTitle">${result(x)}${UNREAD.includes(x.arch) ? ", opponent's deck " + E(x.arch.toLowerCase()) : " against " + E(x.arch)}</h2>
+        <span class="quiet">${build(x)}, ${when(x.date, true)}</span></div>
+      <button class="icon" data-act="close" aria-label="Close review" title="Close">${icon("close")}</button></header>
+    <div class="body">
+      ${
+        seats.length > 1
+          ? `<div class="actions" style="margin-bottom:var(--s4)"><span class="quiet">Seen from</span><div class="segmented" role="group" aria-label="Seen from">${seats
+              .map(
+                (y) =>
+                  `<button data-act="open" data-i="${y.i}" aria-pressed="${x === y}">${y.local ? "Your seat" : E(y.author) + "'s seat"}</button>`,
+              )
+              .join("")}</div></div>`
+          : ""
+      }
+      <div class="head"><div class="segmented" role="group" aria-label="Game">${current.games
+        .map(
+          (g, n) =>
+            `<button id="game-${n}" data-act="game" data-n="${n}" aria-pressed="false">${tile(g, n)}<span>Game ${n + 1}<span class="sr"> ${g.win ? "won" : "lost"}</span>, ${
+              g.play === null ? "seat unknown" : g.play ? "on the play" : "on the draw"
+            }</span></button>`,
+        )
+        .join("")}</div>
+        <div class="actions">${
+          x.arch === "Pending" ? '<button data-act="assign">Name from saved decks</button>' : ""
+        }<button id="rename" data-act="rename">Change opponent's deck</button></div></div>
+      <p id="nameError" class="problem" role="alert"></p>
+      <div id="game"></div>
+      <details class="block"><summary>Deck list and how the opponent was named</summary><div class="evidence">
+        <div><h3>Main deck</h3>${deckList(current.main)}</div>
+        <div><h3>Sideboard</h3>${deckList(current.side)}</div>
+        <div><h3>Opponent's deck</h3><ul class="plain"><li>After game 1: ${E(x.first)}</li><li>After the match: ${E(x.arch)}</li></ul>${
+          read?.scores?.length
+            ? `<h3 style="margin-top:var(--s4)">Closest decks</h3><ul class="plain">${read.scores
+                .slice(0, 3)
+                .map((t) => `<li>${E(t[1])}, ${Number(t[0]).toFixed(2)} points</li>`)
+                .join("")}</ul><p class="note">${E(read.period.split(" · ").join(", "))}</p>`
+            : ""
+        }${
+          changes.length
+            ? `<h3 style="margin-top:var(--s4)">Your changes</h3><ul class="plain">${changes
+                .map(([at, from, to]) => `<li>${day(at)}: ${E(from)} to ${E(to)}</li>`)
+                .join("")}</ul>`
+            : ""
+        }</div>
+        <div><h3>Match</h3><ul class="plain"><li>${E(x.event)}</li><li class="quiet small">${E(x.id)}</li></ul></div>
+      </div></details>
+    </div>`;
+  if (!$("dlg").open) $("dlg").showModal();
+  $("dlg").scrollTop = 0;
+  showGame(0);
+}
+const deckList = (d) =>
+  `<ul class="decklist">${
+    entries(d)
+      .map(([k, v]) => `<li><b>${v}</b>${E(k)}</li>`)
+      .join("") || "<li>None</li>"
+  }</ul>`;
+
+async function rename(assign) {
+  const x = current;
+  let name = "";
+  if (!assign) {
+    const names = distinct([
+      ...state.meta.names,
+      ...state.rows.map((y) => y.arch).filter((a) => !UNREAD.includes(a)),
+    ]).sort();
+    const ok = await ask({
+      title: "Change opponent's deck",
+      body: `<label class="field"><span>Deck name</span><input id="newName" list="names" required maxlength="200" autocomplete="off" value="${E(x.arch)}" /></label><datalist id="names">${names
+        .map((n) => `<option value="${E(n)}"></option>`)
+        .join("")}</datalist>`,
+      action: "Save name",
+    });
+    name = $("newName").value.trim();
+    if (!ok || !name || name === x.arch) return;
+  }
+  const saved = await api(assign ? "assign" : "correct", { name, id: x.id, seat: x.seat });
+  await load();
+  await openMatch(state.rows.findIndex((y) => y.id === x.id && y.seat === x.seat));
+  $("rename").focus();
+  note("Opponent's deck saved as " + saved);
+}
+
+const VERBS = {
+  CastSpell: "cast",
+  PlayLand: "played",
+  Resolve: "resolved",
+  Draw: "drawn",
+  Discard: "discarded",
+  Destroy: "destroyed",
+  Exile: "exiled",
+  Countered: "countered",
+  Sacrifice: "sacrificed",
+  Mill: "milled",
+  Return: "returned",
+  SBA_Damage: "died to damage",
+  SBA_ZeroToughness: "died with no toughness",
+  SBA_LegendRule: "lost to the legend rule",
+};
+// Arena names the card's owner, not who caused the event.
+const eventText = ([action, card, owner]) =>
+  `${owner === 1 ? "Your " : owner === 2 ? "Opponent's " : ""}<b>${E(card)}</b> ${E(
+    VERBS[action] ||
+      action.replace(/^SBA_/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase(),
+  )}`;
+
+function lifeChart(frames) {
+  const n = Math.max(1, frames.length - 1),
+    top = Math.max(20, ...frames.flatMap((f) => f.life)),
+    y = (v) => (100 - (100 * Math.max(0, v)) / top).toFixed(1),
+    path = (who) =>
+      frames.map((f, i) => (i ? `H${i}V${y(f.life[who])}` : `M0 ${y(f.life[who])}`)).join("");
+  return `<svg viewBox="0 0 ${n} 100" preserveAspectRatio="none" role="img" aria-label="Life totals through the game"><line id="now" y1="0" y2="100" x1="0" x2="0" /><path class="foe" d="${path(1)}" /><path d="${path(0)}" /></svg>`;
+}
+
+function showGame(n) {
+  clearInterval(clock);
+  const g = current.games[n],
+    frames = g.frames;
+  document
+    .querySelectorAll("[data-act=game]")
+    .forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.n === n)));
+  const swapped = Object.keys(g.boardin).length + Object.keys(g.boardout).length,
+    offers = g.offers.length ? g.offers : [];
+  $("game").innerHTML = `<div class="game"><div>
+      ${n ? `<section><h3 class="sr">Sideboarding</h3>${swapped ? swap(g) : '<p class="quiet">No sideboard changes.</p>'}</section>` : ""}
+      ${
+        g.kept.length
+          ? `<section><h3>Opening hand</h3>${offers
+              .slice(0, -1)
+              .map((a, i) => `<div class="offer"><p>${i ? "Mulligan " + i : "First seven"}, sent back</p>${cards(a)}</div>`)
+              .join("")}<div class="offer"><p>Kept ${g.kept.length}</p>${cards(g.kept)}</div></section>`
+          : ""
+      }
+      <section><h3>Cards the opponent showed</h3>${cards(g.seen)}</section></div>
+    <div>${
+      frames.length
+        ? `<div id="table" class="table"></div>
+        <div class="scrub">${lifeChart(frames)}
+          <input type="range" id="slider" min="0" max="${frames.length - 1}" value="0" aria-label="Position in the game" /></div>
+        <div class="legend" aria-hidden="true"><span>Your life</span><span class="foe">Opponent's life</span></div>
+        <div class="transport"><button id="prev" class="icon" aria-label="Previous step" title="Previous step">${icon("prev")}</button><button id="play">Play</button><button id="next" class="icon" aria-label="Next step" title="Next step">${icon("next")}</button>
+          <label class="filter"><span>Turn</span><select id="turn">${distinct(frames.map((f) => f.turn))
+            .map((t) => `<option value="${frames.findIndex((f) => f.turn === t)}">${Number(t)}</option>`)
+            .join("")}</select></label><span id="frame"></span></div>
+        <p class="note">Rebuilt from what your seat could see. Permanents sit with their owner, and some hidden steps are missing.</p>`
+        : `<div class="empty"><h3>No replay for this game</h3><p class="quiet">Shared files leave out hands and replays unless your friend includes them.</p></div>`
+    }</div></div>`;
+  if (!frames.length) return;
+  const s = $("slider"),
+    turn = $("turn"),
+    b = $("play"),
+    stop = () => {
+      clearInterval(clock);
+      b.textContent = "Play";
+    },
+    paint = () => {
+      const i = +s.value,
+        f = frames[i],
+        live = f.events.map((e) => e[1]),
+        side = (who, name, hand) =>
+          `<div class="side"><dl><dt>${name}</dt><dd class="life">${E(f.life[who])}<span class="sr"> life</span></dd>${
+            hand === null ? "" : `<dd class="quiet small">${E(hand)} in hand</dd>`
+          }</dl><div>${cards(f.board[who], live)}</div></div>`;
+      turn.value = frames.findIndex((z) => z.turn === f.turn);
+      s.setAttribute("aria-valuetext", `Turn ${f.turn}, step ${i + 1} of ${frames.length}`);
+      $("now").setAttribute("x1", i);
+      $("now").setAttribute("x2", i);
+      $("frame").textContent = `${f.active === 1 ? "Your" : "Opponent's"} turn, step ${i + 1} of ${frames.length}`;
+      $("table").innerHTML = `${side(1, "Opponent", f.foe)}
+        <div class="middle"><p>${f.events.map(eventText).join(". ") || '<span class="quiet">No visible action</span>'}</p>${
+          f.stack.length ? `<span class="label">On the stack</span>${cards(f.stack, live)}` : ""
+        }</div>
+        ${side(0, "You", null)}
+        <div class="held"><p>Your hand, ${plural(f.hand.length, "card")}</p>${cards(f.hand, live)}</div>`;
+      $("prev").disabled = i === 0;
+      $("next").disabled = i === frames.length - 1;
+      if (i === frames.length - 1) stop();
+    },
+    step = (by) => {
+      s.value = +s.value + by;
+      paint();
+    };
+  turn.onchange = () => {
+    s.value = turn.value;
+    paint();
+  };
+  s.oninput = paint;
+  $("prev").onclick = () => step(-1);
+  $("next").onclick = () => step(1);
+  b.onclick = () => {
+    if (b.textContent === "Pause") return stop();
+    if (+s.value === frames.length - 1) s.value = 0;
+    b.textContent = "Pause";
+    paint();
+    clock = setInterval(() => step(1), 500);
+  };
+  paint();
+}
+
+/* Actions --------------------------------------------------------------- */
+
+async function send(rows) {
+  const ids = rows.filter((x) => x.local).map((x) => x.id),
+    x = await api("export", { ids, full: $("full").checked }),
+    el = document.createElement("a");
+  el.href = URL.createObjectURL(new Blob([JSON.stringify(x)], { type: "application/json" }));
+  el.download = "PostBoard-" + ids.length + "-matches.json";
+  el.click();
+  setTimeout(() => URL.revokeObjectURL(el.href), 5000);
+  note("Exported " + plural(ids.length, "match", "matches"));
+}
+
+const actions = {
+  skip: () => $("view").focus(),
+  refresh: () => load(),
+  goSettings: () => (location.hash = "settings"),
+  open: (el) => openMatch(+el.dataset.i),
+  close: () => $("dlg").close(),
+  game: (el) => showGame(+el.dataset.n),
+  rename: () => rename(false),
+  assign: () => rename(true),
+  installUpdate,
+  exportAll: () => send(state.rows),
+  exportSome: () => send(pool),
+  sort(el) {
+    const { table, col, asc } = el.dataset;
+    sorts[table] = { col: +col, asc: asc === "true" };
+    render();
+  },
+  more() {
+    limit += PAGE;
+    render();
+  },
+  clear() {
+    scope = "Personal";
+    pick = { ...ALL };
+    render();
+    $("f-scope")?.focus();
+  },
+  against(el) {
+    pick.opp = el.dataset.opp;
+    location.hash = "matches";
+  },
+  seat(el) {
+    seat = el.dataset.seat;
+    render();
+  },
+  plan(el) {
+    plan = el.dataset.plan;
+    render();
+  },
+  async refreshMeta() {
+    $("updateMeta").disabled = true;
+    try {
+      await api("refresh");
+      await pollMeta();
+    } catch (e) {
+      if ($("updateMeta")) $("updateMeta").disabled = false;
+      throw e;
+    }
+  },
+  async checkUpdate() {
+    try {
+      showUpdate(await api("updates", { check: true }));
+    } catch (e) {
+      throw Error("Couldn't check for updates. " + e.message);
+    }
+  },
+  async shutdown() {
+    const ok = await ask({
+      title: "Stop PostBoard?",
+      body: "<p>Matches you play while it's stopped are picked up next time, if Arena still has their logs.</p>",
+      action: "Stop PostBoard",
+      danger: true,
+    });
+    if (!ok) return;
+    await api("stop");
+    clearInterval(auto);
+    clearInterval(meta);
+    document.body.innerHTML = `<main><div class="setup"><h1>PostBoard is stopped</h1><p class="quiet">Open it from the Start menu to track matches again. You can close this tab.</p></div></main>`;
+  },
+};
+
+const changes = {
+  filter(el) {
+    const { key } = el.dataset;
+    if (key === "scope") scope = el.value;
+    else pick[key] = el.value;
+    if (key === "deck") pick.version = ALL.version;
+    limit = PAGE;
+    render();
+  },
+  async startup(el) {
+    try {
+      state.startup = await api("startup", { on: el.checked });
+    } catch (e) {
+      el.checked = !el.checked;
+      throw e;
+    }
+    note(
+      state.startup.on
+        ? "PostBoard will start when you sign in"
+        : "PostBoard will no longer start when you sign in",
+    );
+    if (state.startup.on && state.startup.blocked) render();
+  },
+};
+
+const submits = {
+  configure: [
+    "configError",
+    async () => {
+      const first = !state.config.player;
+      await api("config", {
+        player: $("player").value.trim().replace(/#\d+$/, ""),
+        folder: $("folder").value,
+      });
+      if (first && tab !== "overview") location.hash = "overview";
+      await load();
+      note(first ? "Tracking started" : "Tracking settings saved");
+    },
+  ],
+  syncNow: [
+    "syncError",
+    async () => {
+      const message = await api("sync", { day: $("day").value });
+      await load();
+      note(message);
+    },
+  ],
+  receive: [
+    "importError",
+    async () => {
+      const f = $("file").files[0];
+      if (f.size >= 99000000)
+        throw Error("That file is over 99 MB. Ask for a smaller export, one deck at a time.");
+      let data;
+      try {
+        data = JSON.parse(await f.text());
+      } catch {
+        throw Error("That file isn't a PostBoard export. Choose the .json file your friend exported.");
+      }
+      const r = await api("import", { data, author: $("alias").value }),
+        added = (r["new matches"] || 0) + (r["added or upgraded perspectives"] || 0),
+        parts = [
+          plural(added, "match", "matches") + " imported",
+          r["replay upgrades"] && plural(r["replay upgrades"], "replay") + " added",
+          r.duplicates && r.duplicates + " already here",
+        ].filter(Boolean);
+      await load();
+      note(parts.join(", "));
+    },
+  ],
+};
+
+const SLOTS = { checkUpdate: "updateError", assign: "nameError", rename: "nameError" };
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  if (el.dataset.act === "skip") e.preventDefault();
+  run(el, actions[el.dataset.act], SLOTS[el.dataset.act]);
+});
+document.addEventListener("change", (e) => {
+  const act = changes[e.target.dataset.change];
+  if (act) run(e.target, act);
+});
+document.addEventListener("input", (e) => {
+  if (e.target.dataset.input !== "search") return;
+  search = e.target.value;
+  render();
+});
+document.addEventListener("submit", (e) => {
+  const form = e.target.dataset.submit;
+  if (!form) return;
+  e.preventDefault();
+  const [slot, fn] = submits[form];
+  run(e.submitter, fn, slot);
+});
+
+function route() {
+  const next = location.hash.slice(1);
+  tab = next in TABS ? next : "overview";
+  limit = PAGE;
+  render();
+  scrollTo(0, 0);
+}
+addEventListener("hashchange", route);
+$("dlg").onclose = () => {
+  clearInterval(clock);
+  // Renaming redraws the list, so find the row again rather than trust the browser.
+  $((tab === "overview" ? "recent-" : "matches-") + current.id)?.focus();
+  if ($("toast").parentNode === $("dlg")) document.body.append($("toast"));
+};
+
+route();
+load().catch((e) => note(e.message));
+const auto = setInterval(() => !updating && load(true), 30000),
+  meta = setInterval(pollMeta, 4000);
