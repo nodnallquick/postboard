@@ -1,31 +1,56 @@
-"""Build the portable Windows x64 release from the official CPython NuGet package."""
-import hashlib
-import io
+"""Build PostBoard.exe on Windows and verify it in an empty folder."""
+import json
+import os
 from pathlib import Path
-import urllib.request
-import zipfile
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import Request, urlopen
 
-VERSION = "3.14.11"
-SHA256 = "8a4fa1ea5416120d30b6488ac4757cd0ccca3f132e3b7da22d696ccad30090ae"
-URL = f"https://api.nuget.org/v3-flatcontainer/python/{VERSION}/python.{VERSION}.nupkg"
 
+def smoke_test(exe):
+    base = "http://127.0.0.1:8765"
+    with tempfile.TemporaryDirectory() as tmp:
+        standalone = shutil.copy(exe, tmp)
+        env = dict(os.environ, LANTERN_HOME=str(Path(tmp) / "User Data"))
+        proc = subprocess.Popen([standalone, "--silent"], cwd=tmp, env=env)
+        try:
+            for _ in range(60):
+                if proc.poll() is not None:
+                    raise RuntimeError("PostBoard exited during startup")
+                try:
+                    with urlopen(base + "/", timeout=2) as response:
+                        page = response.read().decode()
+                    break
+                except OSError:
+                    time.sleep(0.5)
+            else:
+                raise TimeoutError("PostBoard did not start")
+            assert "Set up PostBoard" in page
+            token = re.search(r'"X-Lantern": "([a-f0-9]+)"', page)[1]
 
-def build():
-    with urllib.request.urlopen(URL, timeout=90) as response:
-        payload = response.read()
-    if hashlib.sha256(payload).hexdigest() != SHA256:
-        raise ValueError("Unexpected Python runtime checksum")
-    root = Path(__file__).resolve().parent
-    with zipfile.ZipFile(io.BytesIO(payload)) as runtime, zipfile.ZipFile(
-        "Lantern-Windows-x64.zip", "w", zipfile.ZIP_DEFLATED
-    ) as out:
-        out.write(root / "Start.bat", "Start.bat")
-        for name in ("app.py", "core.py", "index.html"):
-            out.write(root / name, "Lantern Files/" + name)
-        for name in runtime.namelist():
-            if name.startswith("tools/") and not name.endswith("/"):
-                out.writestr("Lantern Files/runtime/" + name[6:], runtime.read(name))
+            def post(endpoint):
+                headers = {"Origin": base, "X-Lantern": token}
+                with urlopen(Request(base + endpoint, b"{}", headers), timeout=5) as r:
+                    return json.load(r)
+
+            assert post("/state")["rows"] == []
+            post("/stop")
+            assert proc.wait(timeout=15) == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
 
 if __name__ == "__main__":
-    build()
+    os.chdir(Path(__file__).resolve().parent)
+    subprocess.run([
+        sys.executable, "-m", "PyInstaller", "--onefile", "--windowed",
+        "--name", "PostBoard", "--icon", "PostBoard.ico", "--noupx",
+        "--add-data", "index.html:.", "--add-data", "PostBoard.svg:.", "app.py",
+    ], check=True)
+    smoke_test(Path("dist/PostBoard.exe").resolve())

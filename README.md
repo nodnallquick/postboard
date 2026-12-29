@@ -1,12 +1,18 @@
-# Lantern Arena
+# PostBoard
 
-## Start on Windows 10 or 11 (64-bit x64)
+## Windows 10 or 11 (64-bit x64)
 
-1. Download **[Lantern-Windows-x64.zip](https://github.com/nodnallquick/postboard/releases/latest/download/Lantern-Windows-x64.zip)**. Python is included.
-2. Right-click the ZIP and choose **Extract All**. Keep **Lantern Files** next to **Start.bat**.
-3. Double-click **Start.bat**. Lantern opens in your browser. Follow the setup prompts and finish a match.
+1. Download **[PostBoard.exe](https://github.com/nodnallquick/postboard/releases/latest/download/PostBoard.exe)**. No installer or separate Python download is needed.
+2. Double-click **PostBoard.exe**. Follow the prompts in your browser.
+3. Finish a match with Detailed Logs enabled. The tracker checks every 30 seconds.
 
-Closing the tab leaves tracking on. Double-click **Start.bat** to reopen it or start again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**. Your history stays in your Windows user folder under LanternArena. To update, stop Lantern and extract the new version into a fresh folder.
+Close the tab to keep tracking in the background. Double-click PostBoard.exe to reopen the dashboard or start tracking again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**.
+
+To upgrade, stop the previous tracker first. Your history and settings stay in the original LanternArena data folder. Windows may show a warning because the executable is unsigned.
+
+## Building on Windows
+
+With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first.
 
 ## Running from source
 
@@ -27,7 +33,7 @@ The first assigned labels and evidence are saved per seat. Sync never rewrites t
 
 ## Sharing
 
-Use Settings & sharing to export all personal matches or the current personal selection. Review JSON before sharing. This excludes friends' seats, names from the log roster, raw logs, credentials, and by default opening hands and replay frames. It still includes timestamps, UUIDs, deck names, lists, results, labels, opponent cards and swaps. Share only with consent. A full export reveals private card information. Import trusted Lantern v1 JSON files under 99 MB using stable aliases. Split larger exports using deck/version filters. No sync server is needed.
+Use Settings & sharing to export all personal matches or the current personal selection. Review JSON before sharing. This excludes friends' seats, names from the log roster, raw logs, credentials, and by default opening hands and replay frames. It still includes timestamps, UUIDs, deck names, lists, results, labels, opponent cards and swaps. Share only with consent. A full export reveals private card information. Import trusted PostBoard v1 JSON files under 99 MB using stable aliases. Split larger exports using deck/version filters. No sync server is needed.
 
 A match UUID and seat identify one perspective. Shared views can be switched during review. Personal uses your seat. Shared uses imported seats only, optionally filtered by contributor. Combined picks your seat first, otherwise the lower available seat, before deck filtering. This prevents double counting in all metrics. Choose a contributor explicitly to inspect the other side of a mirror. Opposite outcomes must be complementary. A matching same-seat import can add omitted frames from the same contributor. Reimports otherwise skip duplicates. Your local observation supersedes a previously shared copy of the same seat. A match with only one recorded game, such as an early concession, still counts once.
 

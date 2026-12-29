@@ -3,7 +3,8 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width, initial-scale=1"
-  /><title>Lantern · Arena</title>
+  /><title>PostBoard · Arena</title>
+  <link rel="icon" href="/PostBoard.svg">
   <style>
     * {
       box-sizing: border-box;
@@ -218,7 +219,7 @@
     }
   </style>
   <header>
-    <strong><em>◈</em> LANTERN <small> / ARENA</small></strong>
+    <strong><img src="/PostBoard.svg" width="32" style="vertical-align:middle" alt=""> PostBoard <small> / ARENA</small></strong>
     <div class="row">
       <small id="status"></small><button onclick="load()">Refresh</button
       ><button onclick="go(5)">Settings & sharing</button>
@@ -416,12 +417,12 @@
       if (n === 0 && !state.config.player && !state.rows.length) {
         $("filters").innerHTML = "";
         $("view").innerHTML = `<article style="max-width:620px;margin:2rem auto;padding:2rem">
-          <h1>Set up Lantern</h1>
+          <h1>Set up PostBoard</h1>
           <p>Your matches stay on this computer unless you choose to share them.</p>
           <h2>1. Turn on detailed logs</h2>
           <p>In Arena, open Options ⚙ → Account and enable Detailed Logs (Plugin Support).</p>
           <form onsubmit="event.preventDefault();configure()">
-          <h2>2. Tell Lantern who you are</h2>
+          <h2>2. Tell PostBoard who you are</h2>
           <label> Arena display name (leave off #12345)<br>
           <input id="player" required maxlength="200" placeholder="Your player name"></label>
           <details ${state.detected ? "" : "open"}>
@@ -473,8 +474,8 @@
         html = "<h1>" + tabs[n] + "</h1>";
       if (n === 0 && state.config.player && !state.rows.length) {
         $("view").innerHTML = `<article><h2>Waiting for your first match</h2>
-          <p>Finish a match as ${E(state.config.player)} with Detailed Logs enabled. Lantern checks every 30 seconds.</p>
-          <p>You can close this tab. Double-click Start.bat to reopen Lantern or start it after a restart.</p>
+          <p>Finish a match as ${E(state.config.player)} with Detailed Logs enabled. PostBoard checks every 30 seconds.</p>
+          <p>You can close this tab. Double-click PostBoard.exe to reopen PostBoard or start it after a restart.</p>
           <button onclick="go(5)">Check settings</button></article>`;
         return;
       }
@@ -686,7 +687,7 @@
       if (confirm("Stop the local watcher and server?")) {
         await api("stop");
         document.body.textContent =
-          "Lantern stopped. Use Start.bat to start again.";
+          "PostBoard stopped. Use PostBoard.exe to start again.";
       }
     }
     async function configure() {
@@ -707,7 +708,7 @@
     async function receive() {
       let f = $("file").files[0];
       if (!f || f.size >= 99000000)
-        return note("Choose a Lantern JSON file under 99 MB");
+        return note("Choose a PostBoard JSON file under 99 MB");
       let data = JSON.parse(await f.text());
       note(
         JSON.stringify(await api("import", { data, author: $("alias").value })),
@@ -724,7 +725,7 @@
       el.href = URL.createObjectURL(
         new Blob([JSON.stringify(x)], { type: "application/json" }),
       );
-      el.download = "Lantern-" + ids.length + "-matches.json";
+      el.download = "PostBoard-" + ids.length + "-matches.json";
       el.click();
       setTimeout(() => URL.revokeObjectURL(el.href), 5000);
     }

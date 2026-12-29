@@ -43,7 +43,7 @@ def put(k, v):
 
 def require(cond):
     if not cond:
-        raise ValueError("Invalid Lantern data or conflicting perspective")
+        raise ValueError("Invalid PostBoard data or conflicting perspective")
 
 
 def label(x):
@@ -406,7 +406,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
-        if self.headers.get("Host") != HOST or self.path != "/":
+        if self.headers.get("Host") != HOST:
+            return self.send_error(404)
+        if self.path == "/PostBoard.svg":
+            return self.respond((ROOT / "PostBoard.svg").read_bytes(), "image/svg+xml")
+        if self.path != "/":
             return self.send_error(404)
         self.respond(
             (ROOT / "index.html").read_bytes().replace(b"__TOKEN__", TOKEN.encode()),
