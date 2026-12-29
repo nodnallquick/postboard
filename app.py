@@ -4,6 +4,7 @@ from datetime import datetime, timezone, date
 from pathlib import Path
 import sqlite3, json, uuid
 import mtgdecks
+import startup
 import http.server, os, threading, time, webbrowser, secrets, zlib, sys
 
 ROOT = Path(__file__).resolve().parent
@@ -417,6 +418,7 @@ def api(path, q):
             config=get("config", {}),
             detected="" if get("config") else find_arena(),
             status=status,
+            startup=startup.state(),
             home=str(HOME),
             dates=dates,
         )
@@ -436,6 +438,14 @@ def api(path, q):
         put("config", dict(folder=str(folder), player=label(q["player"])))
         wake.set()
         return "Watching enabled"
+    if path == "startup":
+        require(type(q["on"]) == bool)
+        if q["on"]:
+            startup.enable()
+        else:
+            startup.disable()
+        put("startup", q["on"])
+        return startup.state()
     if path == "sync":
         return sync(q["day"])
     if path == "import":
@@ -521,14 +531,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.respond(b)
 
 
+class Server(http.server.ThreadingHTTPServer):
+    # On Windows, address reuse would let a second copy share the port.
+    allow_reuse_address = os.name != "nt"
+
+
+def repair_startup():
+    # Only the data folder that turned startup on may move the entry, so a
+    # copy using another LANTERN_HOME (such as the build test) leaves it alone.
+    try:
+        if get("startup"):
+            startup.repair()
+    except (OSError, ValueError):
+        pass
+
+
 if __name__ == "__main__":
     url = "http://" + HOST + "/"
+    silent = "--silent" in sys.argv
     try:
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        server = Server(("127.0.0.1", PORT), Handler)
     except OSError:
-        webbrowser.open(url)
+        if not silent:
+            webbrowser.open(url)
         sys.exit()
+    repair_startup()
     threading.Thread(target=watch, daemon=True).start()
-    if "--silent" not in sys.argv:
+    if not silent:
         webbrowser.open(url)
     server.serve_forever()

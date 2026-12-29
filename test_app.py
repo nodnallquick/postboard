@@ -1,9 +1,10 @@
-import os, tempfile, copy, unittest, uuid
+import os, tempfile, copy, unittest, uuid, contextlib, runpy
 
 tmp = tempfile.TemporaryDirectory()
 os.environ["LANTERN_HOME"] = tmp.name
 import app
 from unittest.mock import patch
+import socket
 
 
 def sample():
@@ -121,6 +122,124 @@ class Tests(unittest.TestCase):
         app.api("correct", dict(x, name="Custom"))
         app.ingest([x], True, "You")
         self.assertEqual(app.listing()[0]["arch"], "Custom")
+
+
+class FakeRegistry:
+    """Just enough of winreg to run the startup tests off Windows."""
+
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ = "HKCU", 2, 1
+
+    def __init__(self):
+        self.keys = {}
+
+    def CreateKeyEx(self, root, key, reserved=0, access=0):
+        self.keys.setdefault(key, {})
+        return self.OpenKey(root, key)
+
+    def OpenKey(self, root, key, reserved=0, access=0):
+        if root != self.HKEY_CURRENT_USER or key not in self.keys:
+            raise FileNotFoundError(key)
+        return contextlib.nullcontext(self.keys[key])
+
+    def QueryValueEx(self, key, name):
+        if name not in key:
+            raise FileNotFoundError(name)
+        return key[name], self.REG_SZ
+
+    def SetValueEx(self, key, name, reserved, kind, value):
+        key[name] = value
+
+    def DeleteValue(self, key, name):
+        if name not in key:
+            raise FileNotFoundError(name)
+        del key[name]
+
+
+class StartupTests(unittest.TestCase):
+    def setUp(self):
+        with app.conn() as c:
+            c.execute("delete from settings")
+        self.registry = FakeRegistry()
+        self.use(app.startup, "winreg", self.registry)
+
+    def use(self, *args, **kwargs):
+        p = patch.object(*args, **kwargs)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_as(self, path):
+        self.use(app.startup.sys, "frozen", True, create=True)
+        self.use(app.startup.sys, "executable", path)
+
+    def entry(self):
+        return app.startup.read(app.startup.RUN)
+
+    def test_off_by_default_then_on_and_off(self):
+        self.run_as(r"C:\My Apps\PostBoard.exe")
+        self.assertFalse(app.api("state", {})["startup"]["on"])
+        app.repair_startup()
+        self.assertIsNone(self.entry())
+        self.assertTrue(app.api("startup", {"on": True})["on"])
+        self.assertEqual(self.entry(), r'"C:\My Apps\PostBoard.exe" --silent')
+        for _ in range(2):
+            self.assertFalse(app.api("startup", {"on": False})["on"])
+            self.assertIsNone(self.entry())
+
+    def test_update_moves_entry(self):
+        self.run_as(r"C:\Old\PostBoard.exe")
+        app.api("startup", {"on": True})
+        self.run_as(r"C:\New\PostBoard.exe")
+        app.repair_startup()
+        self.assertEqual(self.entry(), r'"C:\New\PostBoard.exe" --silent')
+        # Removed outside PostBoard: stay removed.
+        app.startup.disable()
+        app.repair_startup()
+        self.assertIsNone(self.entry())
+
+    def test_other_data_folder_leaves_entry(self):
+        self.run_as(r"C:\Old\PostBoard.exe")
+        app.startup.enable()
+        self.run_as(r"C:\Temp\PostBoard.exe")
+        app.repair_startup()
+        self.assertEqual(self.entry(), r'"C:\Old\PostBoard.exe" --silent')
+
+    def test_switched_off_in_windows(self):
+        app.startup.enable()
+        for first, blocked in ((2, False), (3, True)):
+            self.registry.keys[app.startup.APPROVED] = {"PostBoard": bytes([first] + [0] * 11)}
+            self.assertEqual(app.startup.state()["blocked"], blocked)
+
+    def test_long_path_rejected(self):
+        self.run_as("C:\\" + "a" * 260 + "\\PostBoard.exe")
+        with self.assertRaises(ValueError):
+            app.api("startup", {"on": True})
+        self.assertIsNone(self.entry())
+        self.assertFalse(app.get("startup"))
+
+    def test_source_command(self):
+        line = app.startup.command()
+        self.assertIn('app.py" --silent', line)
+
+    def test_unsupported(self):
+        self.use(app.startup, "winreg", None)
+        self.assertFalse(app.startup.state()["supported"])
+        with self.assertRaises(ValueError):
+            app.startup.enable()
+
+    def test_second_copy_exits(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with app.Server(("127.0.0.1", port), app.Handler):
+            with self.assertRaises(OSError):
+                app.Server(("127.0.0.1", port), app.Handler)
+            # A quiet second copy leaves without a browser tab.
+            with patch.dict(os.environ, LANTERN_PORT=str(port)), patch.object(
+                app.sys, "argv", ["app.py", "--silent"]
+            ), patch.object(app.webbrowser, "open") as browser:
+                with self.assertRaises(SystemExit):
+                    runpy.run_path(app.__file__, run_name="__main__")
+            browser.assert_not_called()
 
 
 if __name__ == "__main__":

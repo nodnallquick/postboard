@@ -8,7 +8,11 @@
 
 Close the tab to keep tracking in the background. Double-click PostBoard.exe to reopen the dashboard or start tracking again after restarting Windows. To quit, choose **Settings & sharing → Stop tracker**.
 
-To upgrade, stop the previous tracker first. Your history and settings stay in the original LanternArena data folder. Windows may show a warning because the executable is unsigned.
+To skip reopening it after every restart, turn on **Settings & sharing → Start PostBoard when I sign in to Windows**. It is off by default, needs no administrator rights, and starts the tracker in the background without opening a browser tab. Turning it off removes the startup entry.
+
+To upgrade, stop the previous tracker first, then open the new PostBoard.exe once. If starting at sign-in is on, that also points it at the new file. Do the same if you move PostBoard.exe. Your history and settings stay in the original LanternArena data folder. Windows may show a warning because the executable is unsigned.
+
+To uninstall, turn off starting at sign-in, stop the tracker, then delete PostBoard.exe. PostBoard has no uninstaller, so deleting the file first leaves an unused entry in Windows' startup list. To remove that entry, run `reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v PostBoard /f` in Command Prompt.
 
 ## Building on Windows
 
@@ -20,9 +24,9 @@ A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. 
 
 ## Run
 
-1. Extract this directory. Double-click Start.bat or run `py -3 app.py` in PowerShell for diagnostics. The interface opens at http://127.0.0.1:8765/ . Closing the browser leaves the process running. Settings & sharing → Stop tracker shuts it down. Start it again after a reboot.
+1. Extract this directory. Double-click Start.bat or run `py -3 app.py` in PowerShell for diagnostics. The interface opens at http://127.0.0.1:8765/ . Closing the browser leaves the process running. Settings & sharing → Stop tracker shuts it down. Start it again after a reboot, or turn on starting at sign-in there.
 2. Enter your display name without the numeric suffix and your MTGA_Data directory under Settings & sharing. Save & watch. The tracker checks local UTC_Log files in Logs recursively every 30 seconds and reads the latest Downloads/Raw/Raw_CardDatabase_*.mtga read-only. Refresh after the first scan. The initial import can take several seconds. It requires both a completed match and the relevant detailed log messages. A missing or unsupported match may be skipped.
-3. To import archived sessions, use a separate folder named MTGA_Data with Logs and Downloads/Raw subfolders, then return to the live path with the same player. Keep one player per data directory. Local SQLite and references live under %USERPROFILE%\LanternArena. Set LANTERN_HOME to use another folder. Back up that folder while stopped. Keep private files outside the source folder.
+3. To import archived sessions, use a separate folder named MTGA_Data with Logs and Downloads/Raw subfolders, then return to the live path with the same player. Keep one player per data directory. Local SQLite and references live under %USERPROFILE%\LanternArena. Set LANTERN_HOME to use another folder. To combine that with starting at sign-in, set it as a Windows user environment variable. Back up that folder while stopped. Keep private files outside the source folder.
 4. Use Matches → Review for each game's hands, sideboarding, event replay and manual corrections. The dashboard refreshes every 30 seconds outside Settings and Review. Times are UTC.
 
 ## Archetypes and plans
