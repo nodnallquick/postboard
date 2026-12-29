@@ -3,6 +3,8 @@ import os, tempfile, copy, unittest, uuid
 tmp = tempfile.TemporaryDirectory()
 os.environ["LANTERN_HOME"] = tmp.name
 import app
+import hashlib, io, json
+import updates
 from unittest.mock import patch
 
 
@@ -121,6 +123,54 @@ class Tests(unittest.TestCase):
         app.api("correct", dict(x, name="Custom"))
         app.ingest([x], True, "You")
         self.assertEqual(app.listing()[0]["arch"], "Custom")
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        for name, value in dict(release=None, message="", current=lambda: "0.4.0").items():
+            p = patch.object(updates, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def found(self, tag="v0.10.0", **asset):
+        asset = dict(name=updates.ASSET, browser_download_url="https://example/x",
+                     digest="sha256:" + hashlib.sha256(b"new").hexdigest()) | asset
+        body = json.dumps(dict(tag_name=tag, assets=[asset])).encode()
+        with patch.object(updates, "fetch", return_value=io.BytesIO(body)):
+            return app.api("updates", {"check": True})["latest"]
+
+    def test_only_newer_installable_releases(self):
+        self.assertEqual(self.found(), "0.10.0")
+        self.assertEqual(self.found("v0.4.0"), "")
+        self.assertEqual(self.found("v0.3.9"), "")
+        self.assertEqual(self.found(name="PostBoard.exe"), "")
+        self.assertEqual(self.found(digest=None), "")
+        with self.assertRaises(ValueError):
+            self.found("nightly")
+
+    def test_no_check_outside_releases(self):
+        with patch.object(updates, "current", lambda: ""), self.assertRaises(ValueError):
+            updates.check()
+        with self.assertRaises(ValueError):
+            app.api("update", {})
+
+    def test_bad_download_is_never_run(self):
+        self.found()
+        for body, runs in ((b"tampered", 0), (b"new", 1)):
+            updates.lock.acquire()
+            with patch.object(updates, "fetch", return_value=io.BytesIO(body)), patch.object(
+                updates, "launch", return_value=1
+            ) as launch:
+                updates.install(app.HOME, updates.release)
+            self.assertEqual(launch.call_count, runs)
+            self.assertIn("Update failed", updates.message)
+            self.assertFalse(updates.lock.locked())
+
+    def test_installer_environment(self):
+        with patch.dict(os.environ, _PYI_ARCHIVE_FILE="x", _MEIPASS2="y", LANTERN_PORT="1"):
+            env = updates.child_env()
+        self.assertEqual(env["LANTERN_PORT"], "1")
+        self.assertFalse({"_PYI_ARCHIVE_FILE", "_MEIPASS2"} & set(env))
 
 
 if __name__ == "__main__":

@@ -13,3 +13,6 @@
 !PostBoard.ico
 !PostBoard.svg
 !mtgdecks.py
+!updates.py
+!PostBoard.iss
+!check_installer.py

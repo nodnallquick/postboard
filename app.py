@@ -4,6 +4,7 @@ from datetime import datetime, timezone, date
 from pathlib import Path
 import sqlite3, json, uuid
 import mtgdecks
+import updates
 import http.server, os, threading, time, webbrowser, secrets, zlib, sys
 
 ROOT = Path(__file__).resolve().parent
@@ -401,6 +402,10 @@ def api(path, q):
     if path == "stop":
         threading.Thread(target=server.shutdown, daemon=True).start()
         return "Tracker stopped"
+    if path == "updates":
+        return updates.check() if q.get("check") else updates.state()
+    if path == "update":
+        return updates.start(HOME)
     if path == "refresh":
         start_refresh(True)
         return "Updating Standard archetypes…"
@@ -417,6 +422,7 @@ def api(path, q):
             config=get("config", {}),
             detected="" if get("config") else find_arena(),
             status=status,
+            update=updates.state(),
             home=str(HOME),
             dates=dates,
         )
@@ -529,6 +535,7 @@ if __name__ == "__main__":
         webbrowser.open(url)
         sys.exit()
     threading.Thread(target=watch, daemon=True).start()
+    threading.Thread(target=updates.watch, daemon=True).start()
     if "--silent" not in sys.argv:
         webbrowser.open(url)
     server.serve_forever()
