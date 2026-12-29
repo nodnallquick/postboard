@@ -3,9 +3,10 @@ import base64
 import html
 import re
 import time
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from core import key
+from net import urlopen
 
 BASE = "https://mtgdecks.net/Standard"
 

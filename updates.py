@@ -8,7 +8,9 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from net import urlopen
 
 REPO = "nodnallquick/postboard"
 ASSET = "PostBoard-Setup.exe"

@@ -2,9 +2,10 @@
 import hashlib
 import json
 import time
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from core import key
+from net import urlopen
 
 API = "https://api.scryfall.com/cards/collection"
 IMAGES = "https://cards.scryfall.io/"

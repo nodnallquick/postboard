@@ -20,13 +20,13 @@ To uninstall, use Windows **Settings → Apps**. This also removes the sign-in e
 
 ## Building on Windows
 
-With Python 3.12, run `python -m pip install pyinstaller==6.16.0` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first. To build `dist/PostBoard-Setup.exe` too, install Inno Setup 6 and add a version, as in `python build_windows.py 0.5.0`. Builds without a version don't check for updates.
+With Python 3.12, run `python -m pip install pyinstaller==6.16.0 truststore==0.10.5` and `python build_windows.py`. The script builds and tests `dist/PostBoard.exe` using temporary data. Stop any running tracker first. To build `dist/PostBoard-Setup.exe` too, install Inno Setup 6 and add a version, as in `python build_windows.py 0.5.0`. Builds without a version don't check for updates.
 
-To release, run the **Windows release** workflow with a new version such as `v0.5.0`. It installs the build over the previous release while that is running, has it update itself, uninstalls it, and publishes only if all of that works. `check_installer.py` holds those checks. Run it only on a machine without PostBoard installed.
+To release, run the **Windows release** workflow with a new version such as `v0.5.0`. It installs the build over the previous release while that is running, has it update itself, uninstalls it, and publishes only if all of that works. It also stores an expired certificate in Windows and confirms that update checks still work. `check_installer.py` and `check_certificates.py` hold those checks. Run them only on a disposable machine without PostBoard installed.
 
 ## Running from source
 
-A local, dependency-free Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. Keep Arena Detailed Logs enabled. No Arena log or player information is sent to MTGDecks or Scryfall.
+A local Python 3.11+ tracker for two-player MTG Arena matches. Windows is the target. It needs no other packages. If downloads fail with a certificate error, run `python -m pip install truststore==0.10.5`, which release builds include. Keep Arena Detailed Logs enabled. No Arena log or player information is sent to MTGDecks or Scryfall.
 
 ## Run
 
