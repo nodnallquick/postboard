@@ -115,6 +115,8 @@ function choose(rows, scope, author) {
   return [...picked.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
+// Pages that already set every opponent side by side, so one can't be filtered to.
+const EVERYONE = ["matchups", "sideboard", "list"];
 function select() {
   const all = choose(state.rows, scope, pick.author),
     decks = [ALL.deck, ...distinct(all.map((x) => x.deck))];
@@ -134,7 +136,7 @@ function select() {
     opps = [ALL.opp, ...distinct(inBuild.map((x) => x.arch)).sort()];
   if (!opps.includes(pick.opp)) pick.opp = ALL.opp;
   build = inBuild;
-  pool = inBuild.filter((x) => pick.opp === ALL.opp || x.arch === pick.opp);
+  pool = inBuild.filter((x) => EVERYONE.includes(tab) || pick.opp === ALL.opp || x.arch === pick.opp);
   return { decks, versions, opps };
 }
 
@@ -659,7 +661,7 @@ function render() {
   $("bar").innerHTML =
     inDeck || (fresh && tab === "decks")
       ? ""
-      : `<h1>${E(TABS[tab])}${(tab === "all" || tab === "matrix") && pool.length ? `<span>${count(pool)}</span>` : ""}</h1>${
+      : `<h1>${E(TABS[tab])}${tab === "all" && pick.opp !== ALL.opp ? " against " + E(pick.opp) : ""}${(tab === "all" || tab === "matrix") && pool.length ? `<span>${count(pool)}</span>` : ""}</h1>${
           tab !== "settings" && state.rows.length ? filterBar(options) : ""
         }`;
   $("view").innerHTML =
@@ -682,6 +684,7 @@ function render() {
         here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
   }
   reach();
+  stick();
   rove($("view"));
   if (peekFor && !peekFor.isConnected) hidePeek();
   if (tipFor && !tipFor.isConnected) hideTip();
@@ -740,7 +743,7 @@ function filterBar({ decks, versions, opps }) {
         ? who + field("deck", "Deck", decks, pick.deck) + against + clear
         : (pick.version === ALL.version
             ? ""
-            : field("version", "Only", versions.map((v) => [v, v === ALL.version ? v : "Version " + v.split(" ").at(-1)]), pick.version)) + against + clear
+            : field("version", "Only", versions.map((v) => [v, v === ALL.version ? v : "Version " + v.split(" ").at(-1)]), pick.version))
   }</div>`;
 }
 
@@ -870,14 +873,36 @@ const inCurve = (d) =>
   // This deck's matches before any opponent filter.
   deckRows = () => choose(state.rows, scope, pick.author).filter((x) => x.deck === pick.deck);
 
+// The matchup is part of the page's title, so it's always clear who you're looking at.
+const versus = (opps) =>
+    `<div class="against"><span>against</span><label class="filter"><span class="sr">Opponent</span><select id="f-opp" data-change="filter" data-key="opp">${opps
+      .map((o) => `<option value="${E(o)}"${o === pick.opp ? " selected" : ""}>${o === ALL.opp ? "all opponents" : E(o)}</option>`)
+      .join("")}</select></label>${pick.opp === ALL.opp ? "" : '<button class="text" data-act="clear">Show all opponents</button>'}</div>`,
+  // How many games each of an opponent's cards turned up in.
+  showed = (a) => {
+    const n = {};
+    for (const g of games(a)) for (const c of new Set(g.seen)) n[c] = (n[c] || 0) + 1;
+    return n;
+  };
+// The tabs stay in reach while scrolling, and then name the matchup themselves.
+const stick = () => {
+  const bar = document.querySelector(".local");
+  bar?.classList.toggle("stuck", bar.getBoundingClientRect().top <= 0);
+};
+addEventListener("scroll", stick, { passive: true });
 function deckView(options) {
   const mine = deckRows(),
     x = newest(mine),
-    cover = keyCards(x)[0];
-  return `<header class="banner">${cover ? `<img src="${art(cover)}" alt="" />` : ""}
+    foe = EVERYONE.includes(tab) || pick.opp === ALL.opp ? "" : pick.opp,
+    // Against one opponent, their most telling card stands beside yours.
+    pictures = [keyCards(x)[0], foe && keyCards({ main: showed(pool) })[0]].filter(Boolean);
+  return `<header class="banner${foe ? " facing" : ""}">${pictures.length ? `<div class="art">${pictures.map((c) => `<img src="${art(c)}" alt="" />`).join("")}</div>` : ""}
       <a class="back" href="#${by}s">${icon("prev")}${TABS[by + "s"]}</a>
-      <h1>${E(x.deck)}</h1>
-      <p>${pips(x)}${by === "archetype" ? made(mine, x.kind) : ""}<span>${count(mine)}, last played ${ago(x.date)}</span></p>
+      <div class="versus"><h1>${E(x.deck)}<span class="sr">${foe ? ` against ${E(foe)}` : ""}</span></h1>
+        ${EVERYONE.includes(tab) ? "" : versus(options.opps)}</div>
+      <p>${pips(x)}${by === "archetype" ? made(mine, x.kind) : ""}<span>${
+        foe ? `${count(pool)} in this matchup, out of ${plural(mine.length, "match", "matches")}` : `${count(mine)}, last played ${ago(x.date)}`
+      }</span></p>
       ${
         by === "deck"
           ? `<div class="kin">${x.kind === x.list ? "<span>No archetype matched</span>" : `<button class="text" data-act="deck" data-by="archetype" data-deck="${E(x.kind)}">All ${E(x.kind)} results</button>`}
@@ -885,8 +910,8 @@ function deckView(options) {
           : ""
       }</header>
     <div class="local"><nav aria-label="${E(x.deck)}">${links(by === "archetype" ? { ...DECK, list: "Decks" } : DECK, tab)}</nav>${
-      tab === "list" ? "" : filterBar(options)
-    }</div>
+      foe ? `<p class="stuck-note">Against <b>${E(foe)}</b><button class="text" data-act="clear">Show all opponents</button></p>` : ""
+    }${tab === "list" || pick.version === ALL.version ? "" : filterBar(options)}</div>
     ${tab === "list" ? deckList() : pool.length ? views[tab]() : noMatch()}`;
 }
 
@@ -1030,7 +1055,7 @@ function overview() {
       `<tr><th scope="row">${name}</th><td>${marks}</td>${cell(a)}${cell(onPlay(a))}${cell(onDraw(a))}</tr>`,
     of = ([, a]) => games(a);
   return `<div class="lead">
-      <div>${titled(foe ? "Against " + E(foe) : "Match win rate", "Match win rate")}
+      <div>${titled("Match win rate", "Match win rate")}
         <b class="figure${verdict(pool)}">${pct(pool)}</b>
         <span>${rec(pool)} in ${plural(pool.length, "match", "matches")}</span>
         ${form(pool, 30)}
@@ -1097,25 +1122,36 @@ const EVERY = "All opponents",
       ? `<button class="open" data-act="${act}" ${data} aria-label="${E(`${label}, ${a.length ? `${pct(a)}, ${rec(a)}` : "no games"}`)}">${heatHtml(a)}</button>`
       : heatHtml(a);
 
+// Finds opponents by any part of their name, so "dimir" adds up every Dimir deck.
+const matching = (name) =>
+    search.toLocaleLowerCase().split(/\s+/).every((w) => name.toLocaleLowerCase().includes(w)),
+  findFoe = () =>
+    `<label class="filter find"><span>Find</span><input id="search" type="search" data-input="search" value="${E(search)}" placeholder="Opponent" aria-label="Find an opponent" autocomplete="off" /></label>`,
+  noFoe = () => `<p class="empty">No opponent matches “${E(search)}”.</p>`,
+  // The total row adds up only the opponents listed.
+  totalName = (n) => (search.trim() ? plural(n, "matching opponent") : EVERY);
+
 function matrix() {
   const [name, of] = MEASURES[measure],
-    decks = groups(pool, (x) => x.deck),
+    found = pool.filter((x) => matching(x.arch)),
+    foes = groups(found, (x) => x.arch),
+    decks = groups(found, (x) => x.deck),
     seat = (r, deck) => r[1].filter((x) => x.deck === deck);
-  return `<div class="asked"><div class="segmented" role="group" aria-label="Show">${Object.entries(MEASURES)
+  return `<div class="tools"><div class="asked"><div class="segmented" role="group" aria-label="Show">${Object.entries(MEASURES)
     .map(
       ([k, [label]]) =>
         `<button id="measure-${k}" data-act="measure" data-measure="${k}" aria-pressed="${measure === k}">${label}</button>`,
     )
-    .join("")}</div>${tip("measure." + measure, name, "measure")}</div>
-  <div class="matrix">${table({
+    .join("")}</div>${tip("measure." + measure, name, "measure")}</div>${findFoe()}</div>
+  <div class="matrix">${!foes.length ? noFoe() : table({
     id: "matrix",
     label: name + " by opponent and deck",
     cls: "grid",
-    rows: groups(pool, (x) => x.arch),
-    foot: [EVERY, pool],
+    rows: foes,
+    foot: [EVERY, found],
     sort: { col: 1, asc: false },
     cols: [
-      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => (k === EVERY ? k : anyLink(k)) },
+      { label: "Opponent", asc: true, sort: ([k]) => k, html: ([k]) => (k === EVERY ? totalName(foes.length) : anyLink(k)) },
       matchCount,
       ...(decks.length > 1
         ? [
@@ -1155,7 +1191,8 @@ const TINT =
 
 function matchups() {
   const of = ([, a]) => games(a),
-    rows = groups(pool, (x) => x.arch),
+    found = pool.filter((x) => matching(x.arch)),
+    rows = groups(found, (x) => x.arch),
     heat = (label, get, more = {}) => ({
       label,
       cls: "heat",
@@ -1167,12 +1204,12 @@ function matchups() {
           : dig(get(r), r[1], "against", `data-opp="${E(r[0])}"`, `Against ${r[0]}`),
       ...more,
     });
-  return `${table({
+  return `<div class="finder">${findFoe()}</div>${!rows.length ? noFoe() : table({
     id: "matchups",
     label: "Win rates by opponent",
     cls: "grid",
     rows,
-    foot: [EVERY, pool],
+    foot: [EVERY, found],
     sort: { col: 1, asc: false },
     cols: [
       {
@@ -1181,7 +1218,7 @@ function matchups() {
         sort: ([k]) => k,
         html: (r) =>
           r[0] === EVERY
-            ? r[0]
+            ? totalName(rows.length)
             : `<button class="text" data-act="against" data-opp="${E(r[0])}" title="Show this matchup">${E(r[0])}</button>`,
       },
       matchCount,
@@ -1636,14 +1673,16 @@ function sideboard() {
     first = game1(games(before)),
     { top, rest } = rankPlans(list);
   return `<div class="guide">
+    <div class="picker">${findFoe()}
     <ul class="index" aria-label="Matchups">${known
+      .filter(([k]) => matching(k))
       .map(
         ([k, b], i) =>
           `<li><button id="plan-${i}" data-act="plan" data-plan="${E(k)}" aria-pressed="${k === plan}">${E(b[0].x.arch)}<span>${pct(b)}</span><span>${plural(b.length, "game")}</span><span>${rec(b)}</span></button></li>`,
       )
-      .join("")}</ul>
+      .join("")}</ul>${known.some(([k]) => matching(k)) ? "" : noFoe()}</div>
     <div>
-      <div class="head"><h2>${pick.opp === x.arch ? E(x.arch) : foeLink(x.arch)}</h2>${seats}</div>
+      <div class="head"><h2>Against ${foeLink(x.arch)}</h2>${seats}</div>
       <div class="phase-pair">
         ${[[KEY1, "Game 1", first], [KEY2, "Postboard", list]]
           .map(
@@ -2879,6 +2918,7 @@ const actions = {
   },
   plan(el) {
     plan = el.dataset.plan;
+    if (pick.opp !== ALL.opp) pick.opp = plan;
     render();
   },
   async refreshMeta() {
@@ -3027,6 +3067,8 @@ document.addEventListener("submit", (e) => {
 
 function route() {
   const next = location.hash.slice(1);
+  // What was typed on one page means nothing on the next.
+  if (next !== tab) search = "";
   tab = next in TABS ? next : "decks";
   if (tab === "matrix") group(across);
   else if (tab === "archetypes") group("archetype");
@@ -3034,6 +3076,8 @@ function route() {
   if (tab in PAGES && tab !== "settings") pick = { ...ALL, author: pick.author };
   if (arrive) pick = { ...pick, ...arrive };
   arrive = null;
+  // Sideboard opens on the matchup you were looking at.
+  if (tab === "sideboard" && pick.opp !== ALL.opp) plan = pick.opp;
   limit = PAGE;
   render();
   scrollTo(0, 0);

@@ -113,6 +113,7 @@
 }
 body {
   margin: 0;
+  overflow-x: clip;
   background: var(--ground);
   color: var(--ink);
   font: 400 var(--t-body) / 1.5 var(--font);
@@ -1037,24 +1038,81 @@ tfoot td {
 .banner {
   position: relative;
   isolation: isolate;
-  margin: calc(-1 * var(--s6)) calc(-1 * var(--gutter)) 0;
-  padding: var(--s4) var(--gutter) var(--s6);
+  margin: calc(-1 * var(--s6)) calc(50% - 50vw) 0;
+  padding: var(--s4) calc(50vw - 50%) var(--s6);
   background: var(--well);
   overflow: hidden;
 }
-.banner img {
+.art {
   position: absolute;
   inset: 0 0 0 auto;
   z-index: -1;
+  display: flex;
+  gap: 3px;
   width: min(34rem, 60%);
+  mask-image: linear-gradient(to right, transparent, #000 45%);
+}
+.art img {
+  flex: 1;
+  width: 0;
   height: 100%;
   object-fit: cover;
   object-position: center 30%;
-  mask-image: linear-gradient(to right, transparent, #000 45%);
+}
+.facing .art {
+  width: min(38rem, 60%);
+  mask-image: linear-gradient(to right, transparent, #000 30%);
+}
+/* Two sides on one line: your deck, then who it's facing. */
+.versus,
+.against {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+.versus {
+  max-width: 62%;
+  margin-top: var(--s3);
+}
+.against > span {
+  color: var(--ink-2);
+  font-size: var(--t-title);
+}
+.against .filter {
+  min-height: 2.5rem;
+  background: var(--raised);
+}
+.against .filter:hover {
+  background: var(--hover);
+}
+.against select {
+  max-width: min(26rem, 80vw);
+  padding-inline: var(--s3);
+  font-size: var(--t-title);
+  font-weight: 600;
+  font-stretch: var(--wide);
+  field-sizing: content;
+}
+.against option {
+  font-size: var(--t-body);
+}
+.facing .against .filter {
+  border-color: var(--ink);
+}
+.stuck-note {
+  display: none;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--ink-2);
+}
+.stuck-note b {
+  color: var(--ink);
+}
+.stuck .stuck-note {
+  display: flex;
 }
 .banner h1 {
-  max-width: 60%;
-  margin-top: var(--s3);
   font-size: 1.75rem;
   font-weight: 650;
   overflow-wrap: anywhere;
@@ -1077,10 +1135,13 @@ tfoot td {
   align-items: center;
   justify-content: space-between;
   gap: var(--s2) var(--s6);
-  margin: 0 calc(-1 * var(--gutter)) var(--s6);
-  padding: 0 var(--gutter);
+  margin: 0 calc(50% - 50vw) var(--s6);
+  padding: 0 calc(50vw - 50%);
   border-bottom: 1px solid var(--rule);
   background: var(--well);
+  position: sticky;
+  top: 0;
+  z-index: calc(var(--z-sticky) + 1);
 }
 .local nav {
   flex: none;
@@ -1331,10 +1392,30 @@ tr:hover .shift .mark {
   gap: var(--s6) var(--s8);
   align-items: start;
 }
-.index {
+.finder {
+  margin-bottom: var(--s3);
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+}
+.picker {
   position: sticky;
-  top: var(--s4);
-  max-height: calc(100vh - 2 * var(--s4));
+  top: calc(2.75rem + var(--s4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+  max-height: calc(100vh - 2.75rem - 2 * var(--s4));
+}
+.picker .find input {
+  flex: 1;
+  width: 0;
+  max-width: none;
+}
+.index {
   overflow-y: auto;
   border-top: 1px solid var(--edge);
 }
@@ -2216,8 +2297,10 @@ dialog::backdrop {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s3);
   }
-  .index {
+  .picker {
     position: static;
+  }
+  .index {
     display: flex;
     overflow-x: auto;
     border: 0;
@@ -2265,12 +2348,16 @@ dialog::backdrop {
   .decks .trend {
     display: none;
   }
-  .banner h1 {
+  .versus {
     max-width: none;
   }
-  .banner img {
+  .art,
+  .facing .art {
     width: 100%;
     opacity: 0.4;
+  }
+  .stuck-note {
+    padding-bottom: var(--s2);
   }
   .sheet {
     grid-template-columns: minmax(0, 1fr);
