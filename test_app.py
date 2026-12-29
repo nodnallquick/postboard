@@ -18,7 +18,7 @@ def sample():
         seat=1,
         date="2026-02-20T21:00:00+00:00",
         deck="Test",
-        event="test",
+        event="Traditional_Ladder",
         main={"Island": 60},
         side={"Swamp": 15},
         win=True,
@@ -217,6 +217,32 @@ class Tests(unittest.TestCase):
         self.assertEqual(app.api("archetype", change), "Mine")
         self.assertEqual([own()[i] for i in (gears, tuned, other)], ["Mine", "Mine", "Artifacts"])
         self.assertEqual(app.api("archetype", dict(change, name=" ")), "Artifacts")
+
+    def test_formats_stay_apart(self):
+        rows = {}
+        for event in ("Traditional_Ladder", "Traditional_Explorer_Ladder", "DirectGame", "Festival_2026"):
+            for n in range(2):
+                x = sample()
+                x.update(event=event)
+                rows[event, n] = x
+        decks = {"Alpha": [{"a": 4, "b": 4, "c": 4}, {}], "Beta": [{"d": 4}, {}]}
+        app.put("standard", dict(day="2026-12-29", fetched=0, decks=decks))
+        app.ingest(list(rows.values()), True, "You")
+
+        def look(field):
+            saved = {x["id"]: x[field] for x in app.api("state", {})["rows"]}
+            return [saved[x["id"]] for x in rows.values()]
+
+        self.assertEqual(look("format"), ["Standard"] * 2 + ["Pioneer"] * 2 + ["Unknown format"] * 4)
+        # Only Standard matches are compared with Standard averages.
+        self.assertEqual(look("arch"), ["Alpha"] * 2 + ["Pending"] * 6)
+        # A challenge is set one match at a time, and an event all at once.
+        app.api("format", dict(rows["DirectGame", 0], name="Standard"))
+        app.api("format", dict(rows["Festival_2026", 0], name="Historic"))
+        self.assertEqual(look("format")[4:], ["Standard", "Unknown format", "Historic", "Historic"])
+        self.assertEqual(look("arch")[4:], ["Alpha"] + ["Pending"] * 3)
+        with self.assertRaises(ValueError):
+            app.api("format", dict(rows["DirectGame", 1], name="Made up"))
 
     def test_monthly_parser(self):
         m = app.mtgdecks
