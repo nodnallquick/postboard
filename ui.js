@@ -690,6 +690,7 @@ function render() {
         here.offsetLeft - strip.offsetLeft - (strip.clientWidth - here.offsetWidth) / 2;
   }
   reach();
+  span();
   stick();
   rove($("view"));
   if (peekFor && !peekFor.isConnected) hidePeek();
@@ -716,6 +717,29 @@ function reach() {
     else el.removeAttribute("tabindex");
 }
 addEventListener("resize", reach);
+
+// Says which of the matrix's decks are on screen, and pages sideways through the rest.
+function span() {
+  const box = document.querySelector(".matrix .scroll"),
+    at = $("span");
+  if (!at) return;
+  const cols = box ? [...box.querySelectorAll("thead .deckcol")] : [],
+    { left, right } = box ? box.getBoundingClientRect() : {},
+    from = box && left + box.querySelector("thead th").offsetWidth,
+    // A column counts once most of it can be seen.
+    seen = cols.flatMap((c, i) => {
+      const r = c.getBoundingClientRect();
+      return Math.min(r.right, right) - Math.max(r.left, from) > r.width * 0.6 ? [i] : [];
+    });
+  at.hidden = !box || box.scrollWidth <= box.clientWidth + 1;
+  if (at.hidden) return;
+  const text = `${seen.length ? `${seen[0] + 1}${seen.length > 1 ? `–${seen.at(-1) + 1}` : ""} of ` : ""}${cols.length} ${across}s`;
+  if ($("spanText").textContent !== text) $("spanText").textContent = text;
+  $("spanBack").setAttribute("aria-disabled", box.scrollLeft < 2);
+  $("spanOn").setAttribute("aria-disabled", box.scrollLeft + box.clientWidth > box.scrollWidth - 2);
+}
+document.addEventListener("scroll", (e) => e.target.matches?.(".matrix .scroll") && span(), true);
+addEventListener("resize", span);
 
 function filterBar({ decks, versions, opps }) {
   const field = (key, label, values, value) =>
@@ -1148,7 +1172,9 @@ function matrix() {
       ([k, [label]]) =>
         `<button id="measure-${k}" data-act="measure" data-measure="${k}" aria-pressed="${measure === k}">${label}</button>`,
     )
-    .join("")}</div>${tip("measure." + measure, name, "measure")}</div>${findFoe()}</div>
+    .join("")}</div>${tip("measure." + measure, name, "measure")}</div><div class="asked across"><div id="span" class="span" role="group" aria-label="Move across the matrix" hidden><span id="spanText"></span>${[["Back", "prev", "Earlier"], ["On", "next", "More"]]
+    .map(([k, icon, word]) => `<button class="icon" id="span${k}" data-act="across" data-way="${k === "On" ? 1 : -1}" aria-label="${word} ${across}s" title="${word} ${across}s"><svg aria-hidden="true"><use href="#i-${icon}" /></svg></button>`)
+    .join("")}</div>${findFoe()}</div></div>
   <div class="matrix">${!foes.length ? noFoe() : table({
     id: "matrix",
     label: name + " by opponent and deck",
@@ -2912,6 +2938,15 @@ const actions = {
   against(el) {
     pick.opp = el.dataset.opp;
     go("overview");
+  },
+  across(el) {
+    const box = document.querySelector(".matrix .scroll"),
+      // Leaves the last column in view, so you can see where you were.
+      step = box.clientWidth - box.querySelector("thead th").offsetWidth - 80;
+    box.scrollBy({
+      left: el.dataset.way * Math.max(step, 80),
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
   },
   measure(el) {
     measure = el.dataset.measure;

@@ -236,7 +236,8 @@ button:hover {
 button:active {
   background: var(--rule);
 }
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   opacity: var(--off);
   cursor: default;
   background: transparent;
@@ -919,6 +920,23 @@ thead [aria-sort] button.sort-only::after {
 .grid thead .deckcol {
   vertical-align: bottom;
   white-space: normal;
+}
+.span {
+  display: flex;
+  align-items: center;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.across {
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+}
+.span[hidden] {
+  display: none;
+}
+#spanText {
+  margin-right: var(--s2);
 }
 /* The matrix scrolls in its own frame, so deck names, opponents, totals and both
    scrollbars stay in reach. It grows past the page column on wide screens. */
@@ -2452,6 +2470,8 @@ dialog::backdrop {
     max-width: 10rem;
     background: var(--ground);
   }
+  .matrix td:nth-child(2),
+  .matrix th:nth-child(2),
   .phases td:nth-child(2),
   .phases th:nth-child(2) {
     display: none;
