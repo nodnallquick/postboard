@@ -2241,7 +2241,7 @@ function settings() {
           : ""
       }${
         state.overlay.supported
-          ? `<label class="check"><input id="overlay" type="checkbox" data-change="overlay"${state.overlay.on ? " checked" : ""} /> Show a PostBoard button over Arena</label>
+          ? `<label class="check"><input id="overlay" type="checkbox" data-change="overlay"${state.overlay.on ? " checked" : ""} /> Show a PostBoard button over Arena between matches</label>
             <p class="quiet small">Drag the button to move it along either side of the Arena window.</p>`
           : ""
       }`,
@@ -3050,7 +3050,7 @@ const changes = {
       el.checked = !el.checked;
       throw e;
     }
-    note(state.overlay.on ? "The button shows while Arena is in front" : "The button over Arena is off");
+    note(state.overlay.on ? "The button shows while Arena is in front, between matches" : "The button over Arena is off");
   },
 };
 

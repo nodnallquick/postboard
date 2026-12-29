@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from unittest.mock import patch
 
@@ -47,6 +48,9 @@ def main(folder):
     # A copy beside Python's own files, so it can run under Arena's name.
     program = Path(sys.executable).with_name("MTGA.exe")
     shutil.copy(sys.executable, program)
+    data = Path(tempfile.mkdtemp())
+    (data / "Logs").mkdir()
+    log = data / "Logs" / "UTC_Log - test.log"
     settings, saved, opened = dict(overlay.DEFAULT), [], []
     started = []
 
@@ -80,7 +84,7 @@ def main(folder):
 
     with patch.object(overlay.webbrowser, "open", opened.append):
         button = overlay.start("http://127.0.0.1:8765/", settings, lambda x: saved.append(dict(x)),
-                               lambda: False)
+                               lambda: False, lambda: str(data))
         try:
             time.sleep(1)
             assert button.thread.is_alive() and not visible(), "Shown without Arena"
@@ -101,9 +105,9 @@ def main(folder):
             assert front() == overlay.ARENA, "The click took focus"
 
             mouse(x + wide // 2, y + high // 2, 0x2)
-            mouse(button.area[2] - 40, y + 200, 0x4)
+            mouse(button.area[2] - 40, y - 200, 0x4)
             until("the drag to be saved", lambda: saved)
-            assert saved[-1]["side"] == "right" and saved[-1]["y"] > overlay.DEFAULT["y"], saved
+            assert saved[-1]["side"] == "right" and 0 < saved[-1]["y"] < 1, saved
             assert len(opened) == 1, "A drag opened PostBoard"
             mouse(400, 100)
             until("the label to close", lambda: button.drawn[0][2] == "rest")
@@ -115,6 +119,13 @@ def main(folder):
             snap("4-hidden")
             other.kill()
             until("the button to return", visible)
+
+            log.write_bytes(b"[UnityCrossThreadLogger]Connecting to matchId x\n")
+            until("the button to hide during a match", lambda: not visible())
+            snap("5-match")
+            with open(log, "ab") as f:
+                f.write(b'"stateType": "MatchGameRoomStateType_MatchCompleted"\n')
+            until("the button to return after the match", visible)
 
             settings["on"] = False
             until("the button to turn off", lambda: not visible())

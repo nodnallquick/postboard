@@ -1,4 +1,4 @@
-"""A small button on the edge of the MTG Arena window that opens PostBoard.
+"""A small button over MTG Arena's menus that opens PostBoard. Hidden during matches.
 
 It looks at which windows are open, and never touches the Arena program itself.
 overlay.png holds its pictures; make_overlay.py draws them.
@@ -9,6 +9,7 @@ import re
 import struct
 import sys
 import threading
+import time
 import webbrowser
 import zlib
 from ctypes import wintypes as w
@@ -19,7 +20,7 @@ BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
 SCALES = (1, 1.25, 1.5, 1.75, 2, 2.5, 3)
 REST, WIDE, HEIGHT = 44, 164, 44  # At 100% scaling.
 STATES = ("rest", "hover", "down")
-DEFAULT = dict(on=True, side="left", y=0.3)
+DEFAULT = dict(on=True, side="left", y=1)
 SUPPORTED = os.name == "nt"
 
 # WM_, WS_ and the rest of the Win32 names used below.
@@ -89,11 +90,55 @@ def dashboard(title, program):
     return program in BROWSERS and bool(re.search(r"(^|· )PostBoard( |$)", title))
 
 
+# What Arena writes to its log as a match starts, or is rejoined, and ends.
+STARTS = (b"Connecting to matchId ", b"MatchGameRoomStateType_Playing")
+ENDS = (b"MatchGameRoomStateType_MatchCompleted",)
+LONGEST = max(map(len, STARTS + ENDS))
+
+
+class Matches:
+    """Follows Arena's newest log to tell whether a match is being played."""
+
+    def __init__(self, folder):
+        self.folder = folder  # Gives the MTGA_Data folder, or None before setup.
+        self.playing = False
+        self.path, self.at, self.tail = None, 0, b""
+
+    def check(self):
+        folder = self.folder()
+        logs = list((Path(folder) / "Logs").rglob("UTC_Log*.log")) if folder else []
+        path = max(logs, key=lambda p: p.stat().st_mtime, default=None)
+        if path != self.path or path and path.stat().st_size < self.at:
+            self.path, self.at, self.tail, self.playing = path, 0, b"", False
+        if not path:
+            return
+        with open(path, "rb") as f:
+            f.seek(self.at)
+            while new := f.read(1 << 22):
+                self.at += len(new)
+                text = self.tail + new
+                started = max(map(text.rfind, STARTS))
+                ended = max(map(text.rfind, ENDS))
+                if started != ended:  # Both are -1 when nothing changed.
+                    self.playing = started > ended
+                # A marker can be cut in two by the end of a read.
+                self.tail = text[-LONGEST:]
+
+    def watch(self):
+        while True:
+            try:
+                self.check()
+            except OSError:
+                pass  # Arena may be replacing its log.
+            time.sleep(1)
+
+
 class Overlay:
     """The button's window. Everything here runs on its own thread."""
 
-    def __init__(self, url, settings, save, opened):
+    def __init__(self, url, settings, save, opened, playing):
         self.url, self.settings, self.save, self.opened = url, settings, save, opened
+        self.playing = playing
         self.hwnd = None
         self.area = self.scale = self.drawn = None
         self.hover = self.down = self.dragging = self.shown = False
@@ -243,7 +288,7 @@ class Overlay:
     def tick(self):
         if self.down:
             return
-        self.area = self.arena() if self.settings["on"] else None
+        self.area = self.arena() if self.settings["on"] and not self.playing() else None
         if self.area:
             self.draw()
         elif self.shown:
@@ -388,5 +433,9 @@ class Overlay:
         threading.Thread(target=webbrowser.open, args=(self.url,), daemon=True).start()
 
 
-def start(url, settings, save, opened):
-    return Overlay(url, settings, save, opened) if SUPPORTED else None
+def start(url, settings, save, opened, folder):
+    if not SUPPORTED:
+        return None
+    matches = Matches(folder)
+    threading.Thread(target=matches.watch, daemon=True).start()
+    return Overlay(url, settings, save, opened, lambda: matches.playing)

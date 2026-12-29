@@ -668,6 +668,36 @@ class OverlayTests(unittest.TestCase):
         x, y, wide, high = o.spot(o.SCALES[-1], "right", o.STATES[-1])
         self.assertEqual((len(rows), len(rows[0])), (y + high, (x + wide) * 4))
 
+    def test_the_button_knows_when_a_match_is_being_played(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = Path(folder) / "Logs" / "Logs"
+            logs.mkdir(parents=True)
+            matches = app.overlay.Matches(lambda: folder)
+            first = logs / "UTC_Log - 1.log"
+
+            def after(text, path=first):
+                with open(path, "ab") as f:
+                    f.write(text)
+                matches.check()
+                return matches.playing
+
+            start = b"[UnityCrossThreadLogger]Connecting to matchId x\n"
+            end = b'"stateType": "MatchGameRoomStateType_MatchCompleted"\n'
+            self.assertFalse(after(b"menus\n"))
+            self.assertTrue(after(start))
+            self.assertTrue(after(b"a game ends, sideboarding\n" * 10))
+            self.assertTrue(after(end[:30]))
+            self.assertFalse(after(end[30:]))
+            self.assertFalse(after(start + end))
+            self.assertTrue(after(end + start))
+            # Arena was closed mid-match and starts a new log.
+            second = logs / "UTC_Log - 2.log"
+            second.write_bytes(b"")
+            os.utime(second, (first.stat().st_mtime + 60,) * 2)
+            matches.check()
+            self.assertFalse(matches.playing)
+        self.assertIsNone(app.overlay.Matches(lambda: None).check())
+
     def test_a_drag_lands_where_it_was_dropped_and_stays_on_screen(self):
         o, area = app.overlay, (100, 50, 1100, 650)
         self.assertEqual(o.place(area, "right", 1, 44, 44), (1056, 606))

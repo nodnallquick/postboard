@@ -870,7 +870,8 @@ if __name__ == "__main__":
     threading.Thread(target=share_watch, daemon=True).start()
     if not silent:
         webbrowser.open(url)
-    arena_button = overlay.start(url, button, lambda x: put("overlay", x), lambda: page_seen)
+    arena_button = overlay.start(url, button, lambda x: put("overlay", x), lambda: page_seen,
+                                 lambda: get("config", {}).get("folder"))
     server.serve_forever()
     if arena_button:
         arena_button.stop()
