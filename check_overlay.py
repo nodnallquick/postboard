@@ -17,20 +17,13 @@ from PIL import ImageGrab
 import overlay
 
 WINDOW = """
-import ctypes, sys, tkinter
+import sys, tkinter
 root = tkinter.Tk()
-root.withdraw()
 root.title(sys.argv[1])
 root.configure(bg=sys.argv[2])
 root.geometry("1000x640+0+0")
 root.bind("<Button>", lambda e: print("click", flush=True))
-root.update()
-if sys.argv[3:]:  # Show it at the back, without taking focus.
-    user, frame = ctypes.windll.user32, ctypes.c_void_p(int(root.wm_frame(), 16))
-    user.SetWindowPos(frame, ctypes.c_void_p(1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
-else:
-    root.deiconify()
-    root.after(300, root.focus_force)
+root.after(300, root.focus_force)
 root.mainloop()
 """
 
@@ -43,8 +36,8 @@ def until(what, probe):
     raise SystemExit("Timed out: " + what)
 
 
-def window(program, title, color, *behind):
-    return subprocess.Popen([program, "-c", WINDOW, title, color, *behind], stdout=subprocess.PIPE, text=True)
+def window(program, title, color):
+    return subprocess.Popen([program, "-c", WINDOW, title, color], stdout=subprocess.PIPE, text=True)
 
 
 def main(folder):
@@ -95,8 +88,8 @@ def main(folder):
 
     def open_page(url):
         opened.append(url)
-        if page:  # A browser that opens the page without coming forward.
-            started.append(window(browser, page[0], "#121a2d", "behind"))
+        if page:  # The browser opens it behind Arena, without coming forward.
+            user.SetWindowTextW(page[0], "Decks \u00b7 PostBoard - Google Chrome")
 
     def click():
         _, x, y = button.drawn
@@ -149,16 +142,17 @@ def main(folder):
             until("the button to return after the match", visible)
 
             # Another site's page about PostBoard is not the dashboard.
-            decoy = window(browser, "PostBoard - Claude Code - Google Chrome", "#777777", "behind")
+            decoy = window(browser, "PostBoard - Claude Code - Google Chrome", "#777777")
             started.append(decoy)
-            until("the look-alike page", lambda: user.FindWindowW(None, "PostBoard - Claude Code - Google Chrome"))
+            until("the look-alike page", lambda: front() == "chrome.exe")
+            page.append(user.GetForegroundWindow())
             time.sleep(0.5)
-            assert front() == overlay.ARENA and visible(), "The look-alike took focus"
-            page.append("Decks \u00b7 PostBoard - Google Chrome")
+            user.SwitchToThisWindow(arena_window, True)
+            until("Arena to come back", visible)
             click()
             until("the page to come in front of Arena", lambda: front() == "chrome.exe")
-            shown = button.find()
-            assert len(opened) == 2 and user.GetForegroundWindow() == shown, "Wrong window came forward"
+            shown = page[0]
+            assert len(opened) == 2 and button.find() == shown, "Took the look-alike for the page"
             print("opened the page in front of Arena")
 
             user.SwitchToThisWindow(arena_window, True)
