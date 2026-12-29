@@ -38,6 +38,8 @@ def smoke_test(exe):
                     return json.load(r)
 
             assert post("/state")["rows"] == []
+            second = subprocess.run([standalone, "--silent"], cwd=tmp, env=env, timeout=30)
+            assert second.returncode == 0 and proc.poll() is None
             post("/stop")
             assert proc.wait(timeout=15) == 0
         finally:
