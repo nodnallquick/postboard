@@ -646,7 +646,7 @@ thead [aria-sort="ascending"] button::after {
 /* The match matrix. Each chip is one match, newest first. */
 .grid th,
 .grid td {
-  padding: var(--s2) var(--s3);
+  padding: var(--s2) var(--s2);
   border-right: 1px solid var(--rule);
   vertical-align: top;
 }
@@ -665,7 +665,7 @@ thead [aria-sort="ascending"] button::after {
   vertical-align: bottom;
 }
 .grid .slot {
-  min-width: 14.5rem;
+  min-width: 13rem;
   max-width: 24rem;
   white-space: normal;
 }
@@ -684,14 +684,14 @@ thead .tally {
 }
 .cell {
   display: grid;
-  grid-template-columns: 2.5rem 1fr;
+  grid-template-columns: 2.25rem 1fr;
 }
 .cell .tally {
   line-height: 1.75rem;
 }
 .chips {
   display: grid;
-  grid-template-columns: repeat(auto-fill, 5rem);
+  grid-template-columns: repeat(auto-fill, 4.75rem);
   gap: var(--s1);
 }
 .chip {
